@@ -452,7 +452,7 @@ impl BlockDevice for SATADevice {
             fis.lba5 = (starth >> 16) as u8;
 
             fis.countl = (count & 0xFF) as u8;
-            fis.countl = ((count >> 8) & 0xFF) as u8;
+            fis.counth = ((count >> 8) & 0xFF) as u8;
 
             unsafe {
                 let mut cmd_header =
