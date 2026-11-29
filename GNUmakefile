@@ -8,13 +8,13 @@ override QEMUFLAGS := -m $(MEMORY) -global virtio-mmio.force-legacy=false
 override IMAGE_NAME := XunilOS-$(KARCH)
 
 .PHONY: all
-all: $(IMAGE_NAME).iso
+all: disk.img $(IMAGE_NAME).iso
 
 .PHONY: run
-run: run-$(KARCH)
+run: disk.img run-$(KARCH)
 
 .PHONY: debug
-debug: debug-$(KARCH)
+debug: disk.img debug-$(KARCH)
 
 .PHONY: run-x86_64
 run-x86_64: edk2-ovmf $(IMAGE_NAME).iso
@@ -91,6 +91,9 @@ limine/limine:
 .PHONY: kernel
 kernel:
 	$(MAKE) -C kernel
+
+disk.img: assets/doom1.wad $(wildcard assets/$(KARCH)/*)
+	./make_disk.sh
 
 $(IMAGE_NAME).iso: limine/limine kernel
 	rm -rf iso_root

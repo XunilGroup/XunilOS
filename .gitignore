@@ -1,5 +1,6 @@
 /limine
 /.zed
 /edk2-ovmf
+/img_content
 *.iso
 *.hdd

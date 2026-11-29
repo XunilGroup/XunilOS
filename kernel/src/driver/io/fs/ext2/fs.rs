@@ -121,6 +121,34 @@ impl Ext2FileSystem {
         Some(Ext2Inode::from_byte_array(inode_bytes))
     }
 
+    fn collect_indirect_blocks(
+        &self,
+        block: u32,
+        depth: u32,
+        out: &mut Vec<u32>,
+    ) -> Result<(), FSError> {
+        if block == 0 {
+            return Ok(());
+        }
+
+        let block_data = self.get_block(block).ok_or(FSError::IOError)?;
+
+        for chunk in block_data.chunks_exact(4) {
+            let child = u32::from_le_bytes(chunk.try_into().unwrap());
+            if child == 0 {
+                continue;
+            }
+
+            if depth == 1 {
+                out.push(child);
+            } else {
+                self.collect_indirect_blocks(child, depth - 1, out)?;
+            }
+        }
+
+        Ok(())
+    }
+
     fn traverse_filesystem_tree(&self, path: &str) -> Result<Ext2Inode, FSError> {
         let mut path_parts: Vec<&str> = path
             .split("/")
@@ -205,10 +233,23 @@ impl FileSystem for Ext2FileSystem {
             return Err(FSError::PermissionDenied);
         }
 
-        let mut data = Vec::<u8>::new();
+        let mut blocks: Vec<u32> = Vec::new();
 
         for &block in &inode.i_block[..12] {
-            if block == 0 {
+            if block != 0 {
+                blocks.push(block);
+            }
+        }
+
+        self.collect_indirect_blocks(inode.i_block[12], 1, &mut blocks)?;
+        self.collect_indirect_blocks(inode.i_block[13], 2, &mut blocks)?;
+        self.collect_indirect_blocks(inode.i_block[14], 3, &mut blocks)?;
+
+        let file_size = inode.i_size as usize;
+        let mut data = Vec::<u8>::with_capacity(file_size);
+
+        for block in blocks {
+            if data.len() >= file_size {
                 break;
             }
 
@@ -220,7 +261,7 @@ impl FileSystem for Ext2FileSystem {
             data.extend_from_slice(&block_data);
         }
 
-        data.truncate(inode.i_size as usize);
+        data.truncate(file_size);
 
         Ok(data)
     }

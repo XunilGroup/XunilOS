@@ -1,9 +1,7 @@
 #![allow(warnings)]
 use alloc::{string::String, vec::Vec};
 
-pub mod assets;
 pub mod ext2;
-pub mod fakefs;
 pub mod vfs;
 
 #[repr(C)]

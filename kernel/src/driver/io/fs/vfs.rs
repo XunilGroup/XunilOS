@@ -1,4 +1,4 @@
-use crate::driver::io::fs::{FILE, FileSystem, fakefs::FAKE_FS};
+use crate::driver::io::fs::{FILE, FileSystem};
 use alloc::{string::ToString, sync::Arc, vec::Vec};
 
 pub struct VFS {
@@ -10,7 +10,6 @@ pub struct VFS {
 impl VFS {
     pub fn new() -> VFS {
         let mut filesystems = Vec::new();
-        filesystems.push(Arc::new(FAKE_FS.clone()) as Arc<dyn FileSystem>);
         VFS {
             files: Vec::new(),
             next_fd: 0,

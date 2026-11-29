@@ -20,6 +20,8 @@ use limine::{
 use crate::arch::aarch64::paging::AArchPageTable;
 #[cfg(target_arch = "x86_64")]
 use crate::arch::arch::KERNEL_MAPPER;
+#[cfg(target_arch = "x86_64")]
+use crate::driver::io::fs::vfs::{vfs_lseek, vfs_open, vfs_read};
 use crate::driver::io::input::init_input;
 
 #[cfg(target_arch = "aarch64")]
@@ -32,7 +34,6 @@ use crate::arch::arch::{HHDM_OFFSET, infinite_idle, init, kernel_crash, serial_p
 use crate::driver::{
     elf::loader::run_elf,
     framebuffer::{init_framebuffer, with_framebuffer},
-    io::fs::assets::INIT_ELF,
     timer::TIMER,
 };
 
@@ -249,7 +250,30 @@ pub unsafe fn kernel_main_x86_64() -> ! {
         println!("Could not get date at boot. Will default to 0.")
     }
 
-    run_elf(INIT_ELF, false, true);
+    const SEEK_SET: i32 = 0;
+    const SEEK_CUR: i32 = 1;
+    const SEEK_END: i32 = 2;
+
+    let fd = vfs_open("/bin/init", "r");
+    vfs_lseek(fd, 0, SEEK_END);
+    let init_elf_size = vfs_lseek(fd, 0, SEEK_CUR);
+    if init_elf_size < 0 {
+        println!("ftell failed");
+        kernel_crash()
+    }
+    vfs_lseek(fd, 0, SEEK_SET);
+
+    let (file_content, read) = vfs_read(fd, init_elf_size as usize).unwrap();
+
+    if read != init_elf_size as usize {
+        kernel_crash()
+    }
+
+    run_elf(
+        unsafe { &*file_content.cast_slice(init_elf_size as usize) },
+        false,
+        true,
+    );
 
     loop {
         println!("This should not happen!")
