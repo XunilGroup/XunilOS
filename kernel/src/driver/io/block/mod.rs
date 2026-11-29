@@ -1,4 +1,12 @@
-use alloc::{string::String, vec::Vec};
+use alloc::{string::String, sync::Arc, vec::Vec};
+
+use crate::{
+    driver::io::{
+        block::gpt::find_gpt,
+        fs::{FileSystem, ext2::fs::Ext2FileSystem, vfs::VFS_INSTANCE},
+    },
+    println,
+};
 
 pub mod ahci;
 pub mod gpt;
@@ -30,4 +38,45 @@ pub trait BlockDevice: Send + Sync {
     fn write_sectors(&self, sector: u64, count: u32, buffer: &[u8]) -> Result<(), BlockError>;
     fn sector_size(&self) -> u32;
     fn capacity_sectors(&self) -> u64;
+}
+
+pub fn initialize_blockdevice(block_device: impl BlockDevice + 'static) {
+    let block_device: Arc<dyn BlockDevice> = Arc::new(block_device);
+    if let Some(partition_table) = find_gpt(block_device.as_ref()) {
+        println!(
+            "GPT Partition Table: rev={}, guid={} partition_count={}",
+            partition_table.revision,
+            partition_table.guid,
+            partition_table.partitions.len()
+        );
+        for partition in partition_table.partitions {
+            println!(
+                "Partition: name={} start={}, end={} type_guid={} unique_guid={}",
+                partition.name,
+                partition.start,
+                partition.end,
+                partition.partition_type_guid,
+                partition.unique_partition_guid
+            );
+            if let Ok(filesystem) = Ext2FileSystem::new(partition.start, Arc::clone(&block_device))
+            {
+                println!("Ext2 Filesystem found");
+                match filesystem.list_directory("/") {
+                    Ok(contents) => {
+                        println!("Contents of /: {:?}", contents)
+                    }
+                    Err(err) => {
+                        println!("Could not get contents of /: {:?}", err)
+                    }
+                }
+                #[allow(static_mut_refs)]
+                unsafe {
+                    VFS_INSTANCE
+                        .as_mut()
+                        .unwrap()
+                        .add_filesystem(Arc::new(filesystem));
+                }
+            }
+        }
+    }
 }

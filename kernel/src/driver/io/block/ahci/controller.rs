@@ -13,15 +13,11 @@ use crate::{
     util::wait_until,
 };
 
-// TODO: make this work on aarch64
 #[cfg(target_arch = "aarch64")]
-pub fn map_mmio(base: u64, mapper: &mut PageTable, size: u64) {}
-
-// TODO: make this work on aarch64
-#[cfg(target_arch = "aarch64")]
-pub fn alloc_dma_frame() -> Option<(u64, *mut u8)> {
-    None
-}
+use crate::arch::aarch64::{
+    aarch64_memory_barrier,
+    paging::{alloc_dma_frame, map_mmio},
+};
 
 #[cfg(target_arch = "x86_64")]
 use crate::arch::x86_64::paging::{alloc_dma_frame, map_mmio};
@@ -39,6 +35,7 @@ const AHCI_DEV_SATAPI: u32 = 4;
 const HBA_PORT_IPM_ACTIVE: u32 = 1;
 const HBA_PORT_DET_PRESENT: u32 = 3;
 
+#[derive(Clone)]
 pub struct AHCIController {
     pub regs: AHCIRegs,
     pub abar: PCIBar,
@@ -50,6 +47,10 @@ pub struct AHCIController {
 
 impl AHCIController {
     pub fn initialize(&mut self, mapper: &mut PageTable) {
+        if self.abar.is_io {
+            return;
+        }
+
         enable_memory_and_bus_master(
             self.pci_device.bus,
             self.pci_device.slot,
@@ -170,6 +171,9 @@ impl AHCIController {
             cmd_header.ctba = ctb_base_phys as u32;
             cmd_header.ctbau = (ctb_base_phys >> 32) as u32;
             unsafe { *((clb_base_virt as *mut SATACommandHeader).add(i as usize)) = cmd_header }
+
+            #[cfg(target_arch = "aarch64")]
+            aarch64_memory_barrier();
 
             sata_device.ctba_base_virt[i] = ctb_base_virt as u64;
         }

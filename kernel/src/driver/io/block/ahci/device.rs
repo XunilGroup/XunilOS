@@ -12,15 +12,11 @@ use crate::{
     util::wait_until,
 };
 
-// TODO: make this work on aarch64
 #[cfg(target_arch = "aarch64")]
-pub fn alloc_dma_frame() -> Option<(u64, *mut u8)> {
-    None
-}
-
-// TODO: make this work on aarch64
-#[cfg(target_arch = "aarch64")]
-pub fn dealloc_dma_frame(phys: u64) {}
+use crate::arch::aarch64::{
+    aarch64_memory_barrier,
+    paging::{alloc_dma_frame, dealloc_dma_frame},
+};
 
 #[cfg(target_arch = "x86_64")]
 use crate::arch::x86_64::paging::{alloc_dma_frame, dealloc_dma_frame};
@@ -240,8 +236,14 @@ impl SATADevice {
     }
 
     pub fn stop_cmd_engine(&self) {
+        #[cfg(target_arch = "aarch64")]
+        aarch64_memory_barrier();
+
         self.port.set_cmd(self.port.cmd() & !0x0001); // clear ST
         self.port.set_cmd(self.port.cmd() & !0x0010); // clear FRE
+
+        #[cfg(target_arch = "aarch64")]
+        aarch64_memory_barrier();
 
         loop {
             let cmd = self.port.cmd();
@@ -257,8 +259,14 @@ impl SATADevice {
     pub fn start_cmd_engine(&self) {
         while (self.port.cmd() >> 15) & 1 == 1 {} // wait until CR clears
 
+        #[cfg(target_arch = "aarch64")]
+        aarch64_memory_barrier();
+
         self.port.set_cmd(self.port.cmd() | 0x0010); // set FRE
         self.port.set_cmd(self.port.cmd() | 0x0001); // set ST
+
+        #[cfg(target_arch = "aarch64")]
+        aarch64_memory_barrier();
     }
 }
 
@@ -324,6 +332,9 @@ impl BlockDevice for SATADevice {
 
                 *((self.clb_base_virt as *mut SATACommandHeader).add(slot as usize)) = cmd_header;
 
+                #[cfg(target_arch = "aarch64")]
+                aarch64_memory_barrier();
+
                 let cmdt = self.ctba_base_virt[slot as usize] as *mut HbaCmdTbl;
                 core::ptr::write(cmdt as *mut FisRegH2d, fis);
 
@@ -338,6 +349,9 @@ impl BlockDevice for SATADevice {
                     prdt.dbau = (buf_phys.clone() >> 32) as u32;
                     prdt.dbc = 4096 - 1;
                 }
+
+                #[cfg(target_arch = "aarch64")]
+                aarch64_memory_barrier();
             }
 
             if !wait_until(
@@ -346,6 +360,9 @@ impl BlockDevice for SATADevice {
             ) {
                 return Err(BlockError::IOTimeout);
             }
+
+            #[cfg(target_arch = "aarch64")]
+            aarch64_memory_barrier();
 
             self.port.set_ci(1 << slot);
 
@@ -463,6 +480,9 @@ impl BlockDevice for SATADevice {
 
                 *((self.clb_base_virt as *mut SATACommandHeader).add(slot as usize)) = cmd_header;
 
+                #[cfg(target_arch = "aarch64")]
+                aarch64_memory_barrier();
+
                 let cmdt = self.ctba_base_virt[slot as usize] as *mut HbaCmdTbl;
                 core::ptr::write(cmdt as *mut FisRegH2d, fis);
 
@@ -477,6 +497,9 @@ impl BlockDevice for SATADevice {
                     prdt.dbau = (buf_phys.clone() >> 32) as u32;
                     prdt.dbc = 4096 - 1;
                 }
+
+                #[cfg(target_arch = "aarch64")]
+                aarch64_memory_barrier();
             }
 
             if !wait_until(
@@ -485,6 +508,9 @@ impl BlockDevice for SATADevice {
             ) {
                 return Err(BlockError::IOTimeout);
             }
+
+            #[cfg(target_arch = "aarch64")]
+            aarch64_memory_barrier();
 
             self.port.set_ci(1 << slot);
 

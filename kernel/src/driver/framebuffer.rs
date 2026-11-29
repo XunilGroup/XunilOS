@@ -126,8 +126,8 @@ impl Framebuffer {
 
     #[cfg(target_arch = "aarch64")]
     pub fn setup_aarch64(&mut self) {
-        let hhdm_offset = HHDM_OFFSET.load(core::sync::atomic::Ordering::Relaxed);
         use crate::arch::arch::{FRAME_ALLOCATOR, HHDM_OFFSET};
+        let hhdm_offset = HHDM_OFFSET.load(core::sync::atomic::Ordering::Relaxed);
         let buf_len = self.pitch * self.height;
         let byte_len = buf_len * core::mem::size_of::<u32>();
         let pixel_frames = (byte_len + 4095) / 4096;

@@ -108,6 +108,7 @@ impl AHCIPortRegs {
     }
 }
 
+#[derive(Clone, Copy)]
 pub struct AHCIRegs {
     pub base: u64,
 }

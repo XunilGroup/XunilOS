@@ -38,7 +38,7 @@ fn read_utf16le(b: &[u8], off: usize) -> String {
         .collect()
 }
 
-pub fn find_gpt(block_device: &impl BlockDevice) -> Option<GPTPartitionTable> {
+pub fn find_gpt<B: BlockDevice + ?Sized>(block_device: &B) -> Option<GPTPartitionTable> {
     let sector_size = block_device.sector_size() as usize;
     if sector_size < 92 {
         return None;

@@ -24,6 +24,7 @@ pub enum VirtioMmioReg {
     Config = 0x100,
 }
 
+#[derive(Clone, Copy)]
 pub struct VirtioMmio {
     pub base: u64,
 }
@@ -44,6 +45,13 @@ impl VirtioMmio {
         unsafe {
             let ptr = (self.base + reg as u64) as *mut u32;
             ptr.write_volatile(value);
+        }
+    }
+
+    pub fn read_at(&self, offset: u64) -> u32 {
+        unsafe {
+            let ptr = (self.base + offset) as *const u32;
+            ptr.read_volatile()
         }
     }
 }

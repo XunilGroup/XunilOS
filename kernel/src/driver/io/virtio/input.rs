@@ -1,9 +1,14 @@
-use crate::driver::io::{
-    input::{InputEvent, enqueue_input_event},
-    virtio::{
-        KEYBOARD_SLOT, MOUSE_SLOT, VIRTIO_MMIO_BASE, VIRTIO_MMIO_STRIDE,
-        queue::{QUEUE_SIZE, VirtqueueMem},
-        transport::{VirtioMmio, VirtioMmioReg},
+use core::sync::atomic::Ordering;
+
+use crate::{
+    KERNEL_PHYS_BASE, KERNEL_VIRT_BASE,
+    driver::io::{
+        input::{InputEvent, enqueue_input_event},
+        virtio::{
+            KEYBOARD_SLOT, MOUSE_SLOT, VIRTIO_MMIO_BASE, VIRTIO_MMIO_STRIDE,
+            queue::{QUEUE_SIZE, VIRTQ_DESC_F_WRITE, VirtQDesc, VirtQueue, setup_queue},
+            transport::{VirtioMmio, VirtioMmioReg},
+        },
     },
 };
 
@@ -26,8 +31,51 @@ pub struct VirtioInputEvent {
     value: u32,
 }
 
-pub static mut VIRTIO_KEYBOARD_QUEUE: VirtqueueMem = unsafe { core::mem::zeroed() };
-pub static mut VIRTIO_MOUSE_QUEUE: VirtqueueMem = unsafe { core::mem::zeroed() };
+pub struct InputQueue {
+    virtqueue: VirtQueue,
+    pub buffers: [VirtioInputEvent; QUEUE_SIZE],
+}
+
+pub fn setup_input_queue(device: &mut VirtioMmio, device_type: &str) {
+    #[allow(static_mut_refs)]
+    let queue: Option<&mut InputQueue> = {
+        if device_type == "kbd" {
+            Some(unsafe { &mut VIRTIO_KEYBOARD_QUEUE })
+        } else if device_type == "mouse" {
+            Some(unsafe { &mut VIRTIO_MOUSE_QUEUE })
+        } else {
+            None
+        }
+    };
+
+    if queue.is_none() {
+        return;
+    }
+
+    let queue = queue.unwrap();
+    let phys_base = queue.virtqueue.phys_addr();
+    setup_queue(device, 0, &mut queue.virtqueue, phys_base);
+
+    let kernel_virt_base = KERNEL_VIRT_BASE.load(core::sync::atomic::Ordering::Relaxed);
+    let kernel_phys_base = KERNEL_PHYS_BASE.load(core::sync::atomic::Ordering::Relaxed);
+    for i in 0..QUEUE_SIZE {
+        let virt_addr = &queue.buffers[i] as *const VirtioInputEvent as u64;
+        let phys_addr = virt_addr - kernel_virt_base + kernel_phys_base;
+        queue.virtqueue.desc[i] = VirtQDesc {
+            addr: phys_addr,
+            len: size_of::<VirtioInputEvent>() as u32,
+            flags: VIRTQ_DESC_F_WRITE,
+            next: 0,
+        };
+        queue.virtqueue.avail.ring[i] = i as u16;
+    }
+    core::sync::atomic::fence(Ordering::Release);
+    queue.virtqueue.avail.idx = QUEUE_SIZE as u16;
+    queue.virtqueue.notify(device, 0);
+}
+
+pub static mut VIRTIO_KEYBOARD_QUEUE: InputQueue = unsafe { core::mem::zeroed() };
+pub static mut VIRTIO_MOUSE_QUEUE: InputQueue = unsafe { core::mem::zeroed() };
 
 pub fn read_device_name(device: &VirtioMmio) -> &str {
     return unsafe {
@@ -52,7 +100,7 @@ pub fn read_device_name(device: &VirtioMmio) -> &str {
 
 pub fn input_interrupt(device_type: &str) {
     #[allow(static_mut_refs)]
-    let queue: Option<&mut VirtqueueMem> = {
+    let queue: Option<&mut InputQueue> = {
         if device_type == "kbd" {
             Some(unsafe { &mut VIRTIO_KEYBOARD_QUEUE })
         } else if device_type == "mouse" {
@@ -84,28 +132,28 @@ pub fn input_interrupt(device_type: &str) {
     device.write(VirtioMmioReg::InterruptAck, status);
 
     loop {
-        let used_idx = unsafe { core::ptr::read_volatile(&queue.used.idx) };
-        let last_idx = queue.last_used_idx;
+        let used_idx = unsafe { core::ptr::read_volatile(&queue.virtqueue.used.idx) };
+        let last_idx = queue.virtqueue.last_used_idx;
 
         if last_idx == used_idx {
             return;
         }
 
-        let used_element = &queue.used.ring[last_idx as usize % QUEUE_SIZE];
+        let used_element = &queue.virtqueue.used.ring[last_idx as usize % QUEUE_SIZE];
         let desc_idx = used_element.id;
 
-        queue.last_used_idx = last_idx.wrapping_add(1);
+        queue.virtqueue.last_used_idx = last_idx.wrapping_add(1);
 
         let event = unsafe { core::ptr::read_volatile(&queue.buffers[desc_idx as usize]) };
 
         handle_event(&event);
 
-        let avail_idx = unsafe { core::ptr::read_volatile(&queue.avail.idx) };
-        queue.avail.ring[(avail_idx as usize) % QUEUE_SIZE] = desc_idx as u16;
+        let avail_idx = unsafe { core::ptr::read_volatile(&queue.virtqueue.avail.idx) };
+        queue.virtqueue.avail.ring[(avail_idx as usize) % QUEUE_SIZE] = desc_idx as u16;
 
         core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
         unsafe {
-            core::ptr::write_volatile(&mut queue.avail.idx, avail_idx.wrapping_add(1));
+            core::ptr::write_volatile(&mut queue.virtqueue.avail.idx, avail_idx.wrapping_add(1));
         }
     }
 }

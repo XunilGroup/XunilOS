@@ -143,7 +143,15 @@ pub fn enable_memory_and_bus_master(bus: u8, slot: u8, function: u8) {
 
 pub fn discover_devices() -> Vec<PCIDevice> {
     let mut devices = Vec::<PCIDevice>::with_capacity(64);
-    for bus in 0..=255 {
+
+    // TODO: actually get real bus counts on x86_64 from MCFG
+    #[cfg(target_arch = "x86_64")]
+    let bus_count = 255;
+
+    #[cfg(target_arch = "aarch64")]
+    let bus_count = 16;
+
+    for bus in 0..=bus_count {
         for slot in 0..=31 {
             if pci_get_ids(bus, slot, 0).is_none() {
                 continue;

@@ -2,14 +2,18 @@ use core::sync::atomic::AtomicU64;
 
 use crate::{
     arch::arch::serial_print,
-    driver::io::virtio::{
-        input::read_device_name,
-        queue::setup_queue,
-        transport::{VirtioMmio, VirtioMmioReg},
+    driver::io::{
+        block::initialize_blockdevice,
+        virtio::{
+            block::{read_block_device_name, setup_block_device},
+            input::{read_device_name, setup_input_queue},
+            transport::{VirtioMmio, VirtioMmioReg},
+        },
     },
     util::U64Buf,
 };
 
+pub mod block;
 pub mod input;
 pub mod queue;
 pub mod transport;
@@ -56,7 +60,7 @@ pub fn get_device(slot: u64) -> Option<VirtioMmio> {
 pub fn scan_virtio_devices() {
     for i in 0..VIRTIO_MMIO_COUNT {
         let base = VIRTIO_MMIO_BASE + i * VIRTIO_MMIO_STRIDE;
-        let device = VirtioMmio::new(base);
+        let mut device = VirtioMmio::new(base);
 
         if device.read(VirtioMmioReg::MagicValue) != VIRTIO_MAGIC {
             continue;
@@ -82,7 +86,7 @@ pub fn scan_virtio_devices() {
             VIRTIO_DEVICE_INPUT => {
                 serial_print("Input device found!");
                 serial_print("\n");
-                if init_device(&device) {
+                if init_device(&device, DeviceType::INPUT) {
                     serial_print("Successfully initialized device!\n");
                 } else {
                     serial_print("Device initialization failed.\n");
@@ -98,10 +102,10 @@ pub fn scan_virtio_devices() {
 
                 if read_device_name(&device).contains("QEMU Virtio Keyboard") {
                     KEYBOARD_SLOT.store(i, core::sync::atomic::Ordering::Relaxed);
-                    setup_queue(&device, "kbd");
+                    setup_input_queue(&mut device, "kbd");
                 } else if read_device_name(&device).contains("QEMU Virtio Mouse") {
                     MOUSE_SLOT.store(i, core::sync::atomic::Ordering::Relaxed);
-                    setup_queue(&device, "mouse");
+                    setup_input_queue(&mut device, "mouse");
                 } else {
                     serial_print("Could not recognize device.");
                     continue;
@@ -115,18 +119,52 @@ pub fn scan_virtio_devices() {
                 serial_print("Successfully set up queue for device and notified it.\n");
             }
             VIRTIO_DEVICE_BLOCK => {
-                // TODO: add block device support
+                serial_print("Block device found!");
+                serial_print("\n");
+                if init_device(&device, DeviceType::BLOCK) {
+                    serial_print("Successfully initialized device!\n");
+                } else {
+                    serial_print("Device initialization failed.\n");
+                }
+
+                let device_name = read_block_device_name(&device);
+
+                serial_print("Found name of device: ");
+                serial_print(device_name);
+                serial_print("\n");
+
+                let block_device = setup_block_device(device.clone());
+                device.write(
+                    VirtioMmioReg::Status,
+                    DEVICE_ACKNOWLEDGE | DEVICE_DRIVER | DEVICE_FEATURES_OK | DEVICE_DRIVER_OK,
+                );
+
+                serial_print("Successfully set up queue for device and notified it.\n");
+
+                initialize_blockdevice(block_device);
             }
             _ => {}
         }
     }
 }
 
-pub fn init_device(device: &VirtioMmio) -> bool {
+enum DeviceType {
+    INPUT,
+    BLOCK,
+}
+
+fn init_device(device: &VirtioMmio, device_type: DeviceType) -> bool {
     device.write(VirtioMmioReg::Status, 0); // reset
     device.write(VirtioMmioReg::Status, DEVICE_ACKNOWLEDGE);
     device.write(VirtioMmioReg::Status, DEVICE_ACKNOWLEDGE | DEVICE_DRIVER);
-    device.write(VirtioMmioReg::DriverFeatures, 0); // no features for now
+    match device_type {
+        DeviceType::INPUT => {
+            device.write(VirtioMmioReg::DriverFeatures, 0); // no features for now
+        }
+        DeviceType::BLOCK => {
+            device.write(VirtioMmioReg::DriverFeatures, 0); // no features for now, docs say it should require bit 31 set
+        }
+    };
     device.write(
         VirtioMmioReg::Status,
         DEVICE_ACKNOWLEDGE | DEVICE_DRIVER | DEVICE_FEATURES_OK,

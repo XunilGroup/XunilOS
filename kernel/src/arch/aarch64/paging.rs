@@ -4,11 +4,16 @@ use crate::arch::{
     aarch64::init::KERNEL_STACK,
     arch::{HHDM_OFFSET, XunilFrameAllocator, safe_lock},
 };
-use limine::{memmap::{MEMMAP_BAD_MEMORY, MEMMAP_FRAMEBUFFER, MEMMAP_RESERVED}, request::{ExecutableAddressResponse, HhdmRepsonse, MemmapResponse}};
+use limine::{
+    memmap::{MEMMAP_BAD_MEMORY, MEMMAP_FRAMEBUFFER, MEMMAP_RESERVED},
+    request::{ExecutableAddressResponse, HhdmRepsonse, MemmapResponse},
+};
 use spin::Mutex;
 
 pub static FRAME_ALLOCATOR_AARCH64: Mutex<XunilFrameAllocator> =
     Mutex::new(XunilFrameAllocator::new());
+
+pub const MMIO_VIRT_BASE: u64 = 0xFFFF_FF00_0000_0000;
 
 // Constants
 const VALID: u64 = 1 << 0;
@@ -298,3 +303,23 @@ pub fn create_and_map_multiple_pages(
 
     tlb_flush();
 }
+
+pub fn map_mmio(base: u64, mapper: &mut AArchPageTable, size: u64) {
+    let pages = size / 4096;
+    for i in 0..pages {
+        let phys = base + i as u64 * 4096;
+        let virt = MMIO_VIRT_BASE + base + i as u64 * 4096;
+        mapper.map_page(virt, phys, device_flags());
+    }
+
+    tlb_flush();
+}
+
+pub fn alloc_dma_frame() -> Option<(u64, *mut u8)> {
+    let frame = alloc_frame()?;
+    let virt = frame + HHDM_OFFSET.load(Ordering::Relaxed);
+
+    return Some((frame, virt as *mut u8));
+}
+
+pub fn dealloc_dma_frame(phys: u64) {}

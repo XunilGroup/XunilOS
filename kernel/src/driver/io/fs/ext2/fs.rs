@@ -29,7 +29,8 @@ pub struct Ext2FileSystem {
 }
 
 impl Ext2FileSystem {
-    pub fn new(block_offset: u64, block_device: Arc<dyn BlockDevice>) -> Result<Self, FSError> {
+    pub fn new(sector: u64, block_device: Arc<dyn BlockDevice>) -> Result<Self, FSError> {
+        let block_offset = sector * (block_device.sector_size() as u64);
         let mut superblock_raw_opt = read_raw_bytes_from_disk(
             block_device.clone(),
             block_offset + 1024,

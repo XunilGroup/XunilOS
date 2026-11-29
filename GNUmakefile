@@ -35,6 +35,9 @@ debug-x86_64: edk2-ovmf $(IMAGE_NAME).iso
 		-serial stdio \
 		-drive if=pflash,unit=0,format=raw,file=edk2-ovmf/ovmf-code-$(KARCH).fd,readonly=on \
 		-cdrom $(IMAGE_NAME).iso \
+		-accel kvm \
+        -drive if=none,id=sata0,format=raw,file=disk.img \
+        -device ide-hd,drive=sata0,bus=ide.0 \
 		-d in_asm,int,mmu -D /tmp/qemu_trace.log 2>/dev/null \
 		$(QEMUFLAGS)
 
@@ -51,6 +54,8 @@ run-aarch64: edk2-ovmf $(IMAGE_NAME).iso
 		-device virtio-mouse-device \
 		-serial stdio \
 		-drive if=pflash,unit=0,format=raw,file=edk2-ovmf/ovmf-code-$(KARCH).fd,readonly=on \
+		-drive if=none,id=d0,format=raw,file=disk.img \
+		-device virtio-blk-device,drive=d0 \
 		-cdrom $(IMAGE_NAME).iso \
 		-semihosting-config enable=on,target=native \
 		$(QEMUFLAGS)
@@ -68,6 +73,8 @@ debug-aarch64: edk2-ovmf $(IMAGE_NAME).iso
 		-device virtio-mouse-device \
 		-serial stdio \
 		-drive if=pflash,unit=0,format=raw,file=edk2-ovmf/ovmf-code-$(KARCH).fd,readonly=on \
+		-drive if=none,id=d0,format=raw,file=disk.img \
+		-device virtio-blk-device,drive=d0 \
 		-cdrom $(IMAGE_NAME).iso \
 		-semihosting-config enable=on,target=native \
 		-d in_asm,int,mmu -D /tmp/qemu_trace.log 2>/dev/null \

@@ -39,11 +39,11 @@ pub unsafe fn init_aarch64_trampoline(mapper: &mut AArchPageTable) {
 #[unsafe(no_mangle)]
 pub extern "C" fn init_aarch64(mapper: &mut AArchPageTable) {
     init_heap(mapper);
+    init_vfs();
     scan_virtio_devices();
     init_interrupts();
     init_ipc();
     init_shm();
-    init_vfs();
 }
 
 pub fn preinit_aarch64<'a>(
