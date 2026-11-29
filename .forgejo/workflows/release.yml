@@ -41,7 +41,10 @@ jobs:
             xorriso \
             curl \
             ccache \
-            mold
+            mold \
+            qemu-utils \
+            gdisk \
+            e2fsprogs
 
       - name: Install Rust toolchain
         uses: https://github.com/dtolnay/rust-toolchain@nightly
