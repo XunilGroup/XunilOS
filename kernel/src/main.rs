@@ -120,6 +120,14 @@ unsafe extern "C" fn kmain() -> ! {
     #[cfg(target_arch = "aarch64")]
     {
         DAIF.write(DAIF::D::Masked + DAIF::A::Masked + DAIF::I::Masked + DAIF::F::Masked);
+
+        // Enable FP/SIMD at EL1 to fix NEON instructions getting trapped
+        unsafe {
+            let mut cpacr: u64;
+            core::arch::asm!("mrs {}, cpacr_el1", out(reg) cpacr);
+            cpacr |= 0b11 << 20;
+            core::arch::asm!("msr cpacr_el1, {}", "isb", in(reg) cpacr);
+        }
     }
 
     if let Some(hhdm_response) = HHDM_REQUEST.response() {
