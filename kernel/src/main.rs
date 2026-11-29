@@ -20,9 +20,11 @@ use limine::{
 use crate::arch::aarch64::paging::AArchPageTable;
 #[cfg(target_arch = "x86_64")]
 use crate::arch::arch::KERNEL_MAPPER;
-#[cfg(target_arch = "x86_64")]
-use crate::driver::io::fs::vfs::{vfs_lseek, vfs_open, vfs_read};
-use crate::driver::io::input::init_input;
+
+use crate::driver::io::{
+    fs::vfs::{vfs_lseek, vfs_open, vfs_read},
+    input::init_input,
+};
 
 #[cfg(target_arch = "aarch64")]
 use aarch64_cpu::registers::{DAIF, Write as Aarch64Write};
@@ -197,7 +199,7 @@ pub unsafe extern "C" fn kernel_main_aarch64(mapper: &mut AArchPageTable) -> ! {
     }
     DAIF.write(DAIF::D::Masked + DAIF::A::Masked + DAIF::I::Unmasked + DAIF::F::Masked);
 
-    run_elf(INIT_ELF, false, true);
+    run_init();
 
     loop {
         println!("This should not happen!")
@@ -250,6 +252,14 @@ pub unsafe fn kernel_main_x86_64() -> ! {
         println!("Could not get date at boot. Will default to 0.")
     }
 
+    run_init();
+
+    loop {
+        println!("This should not happen!")
+    }
+}
+
+fn run_init() {
     const SEEK_SET: i32 = 0;
     const SEEK_CUR: i32 = 1;
     const SEEK_END: i32 = 2;
@@ -274,10 +284,6 @@ pub unsafe fn kernel_main_x86_64() -> ! {
         false,
         true,
     );
-
-    loop {
-        println!("This should not happen!")
-    }
 }
 
 struct BufWriter<'a> {
