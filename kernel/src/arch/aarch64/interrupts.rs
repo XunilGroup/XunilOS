@@ -18,25 +18,25 @@ global_asm!(
   .balign 0x800
 
   __exception_vectors:
-  .balign 0x80; ldr x16, =current_el_sp0_sync; br x16
-  .balign 0x80; ldr x16, =current_el_sp0_irq; br x16
-  .balign 0x80; ldr x16, =current_el_sp0_fiq; br x16
-  .balign 0x80; ldr x16, =current_el_sp0_serror; br x16
+  .balign 0x80; b current_el_sp0_sync
+  .balign 0x80; b current_el_sp0_irq
+  .balign 0x80; b current_el_sp0_fiq
+  .balign 0x80; b current_el_sp0_serror
 
-  .balign 0x80; ldr x16, =current_el_spx_sync; br x16
-  .balign 0x80; ldr x16, =current_el_spx_irq; br x16
-  .balign 0x80; ldr x16, =current_el_spx_fiq; br x16
-  .balign 0x80; ldr x16, =current_el_spx_serror; br x16
+  .balign 0x80; b current_el_spx_sync
+  .balign 0x80; b current_el_spx_irq
+  .balign 0x80; b current_el_spx_fiq
+  .balign 0x80; b current_el_spx_serror
 
-  .balign 0x80; ldr x16, =lower_el_aarch64_sync; br x16
-  .balign 0x80; ldr x16, =lower_el_aarch64_irq; br x16
-  .balign 0x80; ldr x16, =lower_el_aarch64_fiq; br x16
-  .balign 0x80; ldr x16, =lower_el_aarch64_serror; br x16
+  .balign 0x80; b lower_el_aarch64_sync
+  .balign 0x80; b lower_el_aarch64_irq
+  .balign 0x80; b lower_el_aarch64_fiq
+  .balign 0x80; b lower_el_aarch64_serror
 
-  .balign 0x80; ldr x16, =lower_el_aarch32_sync; br x16
-  .balign 0x80; ldr x16, =lower_el_aarch32_irq; br x16
-  .balign 0x80; ldr x16, =lower_el_aarch32_fiq; br x16
-  .balign 0x80; ldr x16, =lower_el_aarch32_serror; br x16
+  .balign 0x80; b lower_el_aarch32_sync
+  .balign 0x80; b lower_el_aarch32_irq
+  .balign 0x80; b lower_el_aarch32_fiq
+  .balign 0x80; b lower_el_aarch32_serror
   "#
 );
 
