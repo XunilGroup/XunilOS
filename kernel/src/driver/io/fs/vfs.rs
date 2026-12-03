@@ -1,5 +1,12 @@
-use crate::driver::io::fs::{FILE, FileSystem};
-use alloc::{string::ToString, sync::Arc, vec::Vec};
+use crate::{
+    driver::io::fs::{DirEntry, FILE, FileSystem},
+    println,
+};
+use alloc::{
+    string::{String, ToString},
+    sync::Arc,
+    vec::Vec,
+};
 
 pub struct VFS {
     files: Vec<FILE>,
@@ -29,6 +36,19 @@ impl VFS {
         }
 
         return None;
+    }
+
+    fn list_directory(&mut self, path: &str) -> Option<Vec<DirEntry>> {
+        let fs = match self.get_filesystem(path) {
+            Some(fs) => fs,
+            None => return None,
+        };
+
+        if let Some(directory_list) = fs.list_directory(path).ok() {
+            return Some(directory_list);
+        } else {
+            return None;
+        }
     }
 
     fn open(&mut self, path: &str, mode: &str) -> i64 {
@@ -165,7 +185,6 @@ pub fn init_vfs() {
     unsafe { VFS_INSTANCE = Some(VFS::new()) }
 }
 
-#[unsafe(no_mangle)]
 pub fn vfs_open(path: &str, mode: &str) -> i64 {
     #[allow(static_mut_refs)]
     unsafe {
@@ -173,7 +192,6 @@ pub fn vfs_open(path: &str, mode: &str) -> i64 {
     }
 }
 
-#[unsafe(no_mangle)]
 pub fn vfs_close(fd: i64) -> i32 {
     #[allow(static_mut_refs)]
     unsafe {
@@ -181,7 +199,6 @@ pub fn vfs_close(fd: i64) -> i32 {
     }
 }
 
-#[unsafe(no_mangle)]
 pub fn vfs_write(ptr: *const u8, size: usize, count: usize, fd: i64) -> Option<usize> {
     if ptr.is_null() {
         return None;
@@ -196,7 +213,6 @@ pub fn vfs_write(ptr: *const u8, size: usize, count: usize, fd: i64) -> Option<u
     }
 }
 
-#[unsafe(no_mangle)]
 pub fn vfs_read(fd: i64, len: usize) -> Option<(*const u8, usize)> {
     #[allow(static_mut_refs)]
     unsafe {
@@ -204,10 +220,17 @@ pub fn vfs_read(fd: i64, len: usize) -> Option<(*const u8, usize)> {
     }
 }
 
-#[unsafe(no_mangle)]
 pub extern "C" fn vfs_lseek(fd: i64, offset: i64, whence: i32) -> i64 {
     #[allow(static_mut_refs)]
     unsafe {
         VFS_INSTANCE.as_mut().unwrap().lseek(fd, offset, whence)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vfs_list_directory(path: &str) -> Option<Vec<DirEntry>> {
+    #[allow(static_mut_refs)]
+    unsafe {
+        VFS_INSTANCE.as_mut().unwrap().list_directory(path)
     }
 }

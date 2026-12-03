@@ -28,6 +28,13 @@ impl FILE {
     }
 }
 
+#[repr(C)]
+#[derive(Debug)]
+pub struct DirEntry {
+    pub name_len: u8,
+    pub name: [u8; 255],
+}
+
 pub struct Entry {
     is_dir: bool,
     name: String,
@@ -45,6 +52,6 @@ pub enum FSError {
 pub trait FileSystem {
     fn read_file(&self, path: &str) -> Result<Vec<u8>, FSError>;
     fn write_file(&self, path: &str, data: &[u8]) -> Result<usize, FSError>;
-    fn list_directory(&self, path: &str) -> Result<Vec<String>, FSError>;
+    fn list_directory(&self, path: &str) -> Result<Vec<DirEntry>, FSError>;
     fn exists(&self, path: &str) -> bool;
 }

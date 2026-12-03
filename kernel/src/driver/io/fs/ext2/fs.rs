@@ -2,7 +2,7 @@ use crate::{
     driver::io::{
         block::BlockDevice,
         fs::{
-            FSError, FileSystem,
+            DirEntry, FSError, FileSystem,
             ext2::{
                 BlockGroupDescriptor, Ext2Inode, Ext2InodeType, Ext2Superblock,
                 read_raw_bytes_from_disk, read_u8_from_offset, read_u16_from_offset,
@@ -11,6 +11,7 @@ use crate::{
         },
     },
     println,
+    util::slice_to_array,
 };
 use alloc::{
     string::{String, ToString},
@@ -270,14 +271,14 @@ impl FileSystem for Ext2FileSystem {
         unimplemented!()
     }
 
-    fn list_directory(&self, path: &str) -> Result<Vec<String>, FSError> {
+    fn list_directory(&self, path: &str) -> Result<Vec<DirEntry>, FSError> {
         let final_directory_inode = self.traverse_filesystem_tree(path)?;
 
         if final_directory_inode.inode_type() != Some(Ext2InodeType::Directory) {
             return Err(FSError::PermissionDenied);
         }
 
-        let mut entries = Vec::new();
+        let mut entries = Vec::<DirEntry>::new();
 
         for &block in &final_directory_inode.i_block[..12] {
             if block == 0 {
@@ -301,9 +302,11 @@ impl FileSystem for Ext2FileSystem {
 
                 if inode != 0 {
                     let name_bytes = &block_data[offset..offset + name_len as usize];
-                    let name = core::str::from_utf8(name_bytes).unwrap_or("");
 
-                    entries.push(name.to_string());
+                    entries.push(DirEntry {
+                        name_len,
+                        name: slice_to_array::<255>(name_bytes).map_err(|_| FSError::IOError)?,
+                    });
                 }
 
                 if rec_len == 0 {

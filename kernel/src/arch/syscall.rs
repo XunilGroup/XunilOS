@@ -4,7 +4,8 @@ use core::sync::atomic::Ordering;
 
 #[cfg(target_arch = "x86_64")]
 use crate::arch::x86_64::paging::create_and_map_multiple_pages;
-use crate::driver::io::fs::vfs::vfs_write;
+use crate::driver::io::fs::DirEntry;
+use crate::driver::io::fs::vfs::{vfs_list_directory, vfs_write};
 use crate::driver::io::input::{InputEvent, process_input};
 #[cfg(target_arch = "x86_64")]
 use crate::driver::io::ps2::process_scancodes;
@@ -49,36 +50,59 @@ use crate::{
     mm::usercopy::{copy_cstr_from_user, copy_to_user},
 };
 
-const READ: usize = 0;
-const WRITE: usize = 1;
-const OPEN: usize = 2;
-const CLOSE: usize = 3;
-const STAT: usize = 4;
-const LSEEK: usize = 8;
-const MMAP: usize = 9;
-const MUNMAP: usize = 11;
-const BRK: usize = 12;
-const GETPID: usize = 39;
-const FORK: usize = 57;
-const EXECVE: usize = 59;
-const EXIT: usize = 60;
-const WAIT4: usize = 61;
-const KILL: usize = 62;
-const CHDIR: usize = 80;
-const MKDIR: usize = 83;
-const UNLINK: usize = 87;
-const GETDENTS64: usize = 217;
-const CLOCK_GETTIME: usize = 228;
-const EXIT_GROUP: usize = 231;
-const INPUT_READ: usize = 666;
-const SLEEP: usize = 909090; // zzz haha
-const IPC_CREATE: usize = 500;
-const IPC_READ: usize = 501;
-const IPC_WRITE: usize = 502;
-const IPC_MANAGE: usize = 503;
-const SHM_OPEN: usize = 600;
-pub const MAP_FRAMEBUFFER: usize = 5555;
-pub const FRAMEBUFFER_SWAP: usize = 6666;
+// TODO: Linux-native syscalls
+const LINUX_READ: usize = 0;
+const LINUX_WRITE: usize = 1;
+const LINUX_OPEN: usize = 2;
+const LINUX_CLOSE: usize = 3;
+const LINUX_STAT: usize = 4;
+const LINUX_LSEEK: usize = 8;
+const LINUX_MMAP: usize = 9;
+const LINUX_MUNMAP: usize = 11;
+const LINUX_BRK: usize = 12;
+const LINUX_GETPID: usize = 39;
+const LINUX_FORK: usize = 57;
+const LINUX_EXECVE: usize = 59;
+const LINUX_EXIT: usize = 60;
+const LINUX_WAIT4: usize = 61;
+const LINUX_KILL: usize = 62;
+const LINUX_CHDIR: usize = 80;
+const LINUX_MKDIR: usize = 83;
+const LINUX_UNLINK: usize = 87;
+const LINUX_GETDENTS64: usize = 217;
+const LINUX_CLOCK_GETTIME: usize = 228;
+
+// XunilOS-native syscalls (560 offset = 120 (x) + 117 (u) + 110 (n) + 105 (i) + 106 (l))
+const XUNIL_READ: usize = 560 + 0;
+const XUNIL_WRITE: usize = 560 + 1;
+const XUNIL_OPEN: usize = 560 + 2;
+const XUNIL_CLOSE: usize = 560 + 3;
+const XUNIL_STAT: usize = 560 + 4;
+const XUNIL_LSEEK: usize = 560 + 8;
+const XUNIL_MMAP: usize = 560 + 9;
+const XUNIL_MUNMAP: usize = 560 + 11;
+const XUNIL_BRK: usize = 560 + 12;
+const XUNIL_GETPID: usize = 560 + 39;
+const XUNIL_FORK: usize = 560 + 57;
+const XUNIL_EXECVE: usize = 560 + 59;
+const XUNIL_EXIT: usize = 560 + 60;
+const XUNIL_WAIT4: usize = 560 + 61;
+const XUNIL_KILL: usize = 560 + 62;
+const XUNIL_CHDIR: usize = 560 + 80;
+const XUNIL_MKDIR: usize = 560 + 83;
+const XUNIL_UNLINK: usize = 560 + 87;
+const XUNIL_GETDENTS64: usize = 560 + 217;
+const XUNIL_CLOCK_GETTIME: usize = 560 + 228;
+const XUNIL_EXIT_GROUP: usize = 560 + 231;
+const XUNIL_INPUT_READ: usize = 560 + 666;
+const XUNIL_SLEEP: usize = 560 + 909090; // zzz haha
+const XUNIL_IPC_CREATE: usize = 560 + 500;
+const XUNIL_IPC_READ: usize = 560 + 501;
+const XUNIL_IPC_WRITE: usize = 560 + 502;
+const XUNIL_IPC_MANAGE: usize = 560 + 503;
+const XUNIL_SHM_OPEN: usize = 560 + 600;
+pub const XUNIL_MAP_FRAMEBUFFER: usize = 560 + 5555;
+pub const XUNIL_FRAMEBUFFER_SWAP: usize = 560 + 6666;
 
 #[cfg(target_arch = "aarch64")]
 type PageTable = AArchPageTable;
@@ -188,6 +212,50 @@ fn read(ptr: isize, size: isize, nmemb: isize, fd: isize) -> isize {
             }
         })
         .unwrap_or(-1)
+}
+
+fn list_directory(str_ptr: isize, ptr: isize) -> isize {
+    let pid = current_pid().unwrap_or(0);
+    if pid == 0 {
+        return -1;
+    }
+
+    let path = match SCHEDULER.with_process(pid, |process| {
+        let address_space = process.address_space.as_mut().ok_or::<isize>(-1)?;
+        copy_cstr_from_user(&mut address_space.mapper, str_ptr as *const u8, 256)
+    }) {
+        Some(Ok(p)) => p,
+        _ => return -1,
+    };
+
+    match SCHEDULER.with_process(pid, |process| -> isize {
+        let Some(directory_list) = vfs_list_directory(&path) else {
+            println!("test1");
+            return -1;
+        };
+
+        let Some(address_space) = process.address_space.as_mut() else {
+            println!("test2");
+            return -1;
+        };
+
+        if copy_to_user(
+            &mut address_space.mapper,
+            ptr as *mut u8,
+            directory_list.as_ptr() as *const u8,
+            size_of::<DirEntry>() * directory_list.len(),
+        )
+        .is_ok()
+        {
+            return directory_list.len() as isize;
+        } else {
+            println!("test3");
+            return -1;
+        };
+    }) {
+        Some(num) => return num,
+        _ => return -1,
+    };
 }
 
 fn open(path: isize, mode: isize) -> isize {
@@ -689,9 +757,9 @@ pub unsafe extern "C" fn syscall_dispatch(
     arg5: isize,
 ) -> isize {
     match num {
-        BRK => unsafe { sbrk(arg0) },
-        READ => read(arg0, arg1, arg2, arg3) as isize,
-        WRITE => {
+        XUNIL_BRK => unsafe { sbrk(arg0) },
+        XUNIL_READ => read(arg0, arg1, arg2, arg3) as isize,
+        XUNIL_WRITE => {
             if arg0 == 1 {
                 let buf_ptr = arg1 as *const u8;
                 let len = arg2 as usize;
@@ -712,18 +780,19 @@ pub unsafe extern "C" fn syscall_dispatch(
 
             0
         }
-        OPEN => open(arg0, arg1),
-        CLOSE => close(arg0),
-        LSEEK => vfs_lseek(arg0 as i64, arg1 as i64, arg2 as i32) as isize,
-        EXIT => kill(current_pid().unwrap() as isize, arg0),
-        SLEEP => sleep(arg0),
-        EXECVE => exec(arg0),
-        CLOCK_GETTIME => {
+        XUNIL_GETDENTS64 => list_directory(arg0, arg1),
+        XUNIL_OPEN => open(arg0, arg1),
+        XUNIL_CLOSE => close(arg0),
+        XUNIL_LSEEK => vfs_lseek(arg0 as i64, arg1 as i64, arg2 as i32) as isize,
+        XUNIL_EXIT => kill(current_pid().unwrap() as isize, arg0),
+        XUNIL_SLEEP => sleep(arg0),
+        XUNIL_EXECVE => exec(arg0),
+        XUNIL_CLOCK_GETTIME => {
             (TIMER.now().elapsed() + TIMER.get_date_at_boot() * TIMER_FREQUENCY_HZ as u64) as isize
         }
-        MAP_FRAMEBUFFER => map_framebuffer(),
-        INPUT_READ => input_read(arg0 as *mut InputEvent, arg1),
-        GETPID => {
+        XUNIL_MAP_FRAMEBUFFER => map_framebuffer(),
+        XUNIL_INPUT_READ => input_read(arg0 as *mut InputEvent, arg1),
+        XUNIL_GETPID => {
             let pid = current_pid().unwrap_or(0);
 
             match pid {
@@ -731,13 +800,13 @@ pub unsafe extern "C" fn syscall_dispatch(
                 _ => return pid as isize,
             }
         }
-        IPC_CREATE => ipc_create(arg0, arg1),
-        IPC_READ => ipc_read(arg0, arg1, arg2),
-        IPC_WRITE => ipc_write(arg0, arg1),
-        IPC_MANAGE => ipc_manage(arg0, arg1, arg2),
-        SHM_OPEN => shm_open(arg0, arg1),
-        KILL => kill(arg0, -9),
-        FRAMEBUFFER_SWAP => {
+        XUNIL_IPC_CREATE => ipc_create(arg0, arg1),
+        XUNIL_IPC_READ => ipc_read(arg0, arg1, arg2),
+        XUNIL_IPC_WRITE => ipc_write(arg0, arg1),
+        XUNIL_IPC_MANAGE => ipc_manage(arg0, arg1, arg2),
+        XUNIL_SHM_OPEN => shm_open(arg0, arg1),
+        XUNIL_KILL => kill(arg0, -9),
+        XUNIL_FRAMEBUFFER_SWAP => {
             with_framebuffer(|fb| fb.present());
             0
         }

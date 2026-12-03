@@ -94,3 +94,13 @@ pub fn wait_until(mut cond: impl FnMut() -> bool, tries: usize) -> bool {
     }
     false
 }
+
+#[inline]
+pub fn slice_to_array<const N: usize>(s: &[u8]) -> Result<[u8; N], ()> {
+    if s.len() > N {
+        return Err(());
+    }
+    let mut arr = [0u8; N];
+    arr[..s.len()].copy_from_slice(s);
+    Ok(arr)
+}

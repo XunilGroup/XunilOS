@@ -1,3 +1,5 @@
+use core::str::from_utf8;
+
 use alloc::{string::String, sync::Arc, vec::Vec};
 
 use crate::{
@@ -63,7 +65,15 @@ pub fn initialize_blockdevice(block_device: impl BlockDevice + 'static) {
                 println!("Ext2 Filesystem found");
                 match filesystem.list_directory("/") {
                     Ok(contents) => {
-                        println!("Contents of /: {:?}", contents)
+                        println!("Contents of /: {:?}", {
+                            contents
+                                .iter()
+                                .map(|dir_entry| {
+                                    from_utf8(&dir_entry.name[0..dir_entry.name_len as usize])
+                                        .unwrap_or("ERROR")
+                                })
+                                .collect::<Vec<&str>>()
+                        })
                     }
                     Err(err) => {
                         println!("Could not get contents of /: {:?}", err)
