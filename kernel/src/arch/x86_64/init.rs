@@ -11,8 +11,7 @@ use crate::{
     driver::{
         io::{
             block::{
-                ahci::{device::SATADevice, discover_ahci},
-                initialize_blockdevice,
+                BlockDevice, ahci::discover_ahci, initialize_blockdevice, nvme::discover_nvme,
             },
             fs::vfs::init_vfs,
             pci::discover_devices,
@@ -23,7 +22,7 @@ use crate::{
     println,
 };
 
-use alloc::vec::Vec;
+use alloc::{sync::Arc, vec::Vec};
 use x86_64::{
     VirtAddr,
     instructions::{interrupts, interrupts::without_interrupts, port::Port},
@@ -138,26 +137,33 @@ pub fn init_x86_64<'a>(
     init_vfs();
 
     let pci_devices = discover_devices();
-    let controllers = discover_ahci(pci_devices, &mut mapper);
-    let mut sata_devices = Vec::<SATADevice>::new();
+    let controllers = discover_ahci(pci_devices.clone(), &mut mapper);
+    let nvme_drives = discover_nvme(pci_devices, &mut mapper);
 
-    let mut block_device_num = 0;
+    let mut block_devices = Vec::<Arc<dyn BlockDevice>>::new();
+    block_devices.extend(
+        controllers
+            .iter()
+            .flat_map(|c| c.sata_devices.iter())
+            .flatten()
+            .map(|d| Arc::new(d.clone()) as Arc<dyn BlockDevice>),
+    );
 
-    for controller in controllers {
-        for sata_device_opt in controller.sata_devices {
-            if let Some(sata_device) = sata_device_opt {
-                println!(
-                    "SATA Device: sector_size={} capacity={}",
-                    sata_device.sector_size, sata_device.capacity_sectors
-                );
+    block_devices.extend(
+        nvme_drives
+            .into_iter()
+            .map(|d| Arc::new(d.clone()) as Arc<dyn BlockDevice>),
+    );
 
-                initialize_blockdevice(sata_device.clone(), block_device_num);
+    for (block_device_num, block_device) in block_devices.iter().enumerate() {
+        println!(
+            "{} Device: sector_size={} capacity={}",
+            block_device.device_type(),
+            block_device.sector_size(),
+            block_device.capacity_sectors()
+        );
 
-                block_device_num += 1;
-
-                sata_devices.push(sata_device);
-            }
-        }
+        initialize_blockdevice(Arc::clone(&block_device), block_device_num);
     }
 
     return mapper;

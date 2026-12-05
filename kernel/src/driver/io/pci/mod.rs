@@ -71,6 +71,14 @@ pub fn read_pci_config(bus: u8, slot: u8, function: u8, offset: u8) -> u32 {
 #[cfg(target_arch = "aarch64")]
 pub fn write_pci_config(bus: u8, slot: u8, function: u8, offset: u8, data: u32) {}
 
+fn get_bar_size(bus: u8, slot: u8, function: u8, index: u8) -> u32 {
+    let orig = read_pci_config(bus, slot, function, 0x10 + 4 * index);
+    write_pci_config(bus, slot, function, 0x10 + 4 * index, 0xFFFFFFFF);
+    let val = !(read_pci_config(bus, slot, function, 0x10 + 4 * index) & 0xFFFFFFF0) + 1;
+    write_pci_config(bus, slot, function, 0x10 + 4 * index, orig);
+    return val;
+}
+
 pub fn read_bar(bus: u8, slot: u8, function: u8, index: u8) -> Option<PCIBar> {
     let raw = read_pci_config(bus, slot, function, 0x10 + 4 * index);
 
@@ -80,13 +88,14 @@ pub fn read_bar(bus: u8, slot: u8, function: u8, index: u8) -> Option<PCIBar> {
 
     let bar_type = raw & 1;
     let prefetchable = ((raw >> 3) & 1) == 1;
+    let size = get_bar_size(bus, slot, function, index);
 
     // I/O BAR
     if bar_type != 0 {
         return Some(PCIBar {
             index,
             base: (raw & !0x3) as u64,
-            size: 0,
+            size,
             is_io: true,
             is_64bit: false,
             prefetchable: false,
@@ -99,7 +108,7 @@ pub fn read_bar(bus: u8, slot: u8, function: u8, index: u8) -> Option<PCIBar> {
             index,
             base: (raw & !0xF) as u64,
             prefetchable,
-            size: 0,
+            size,
             is_io: false,
             is_64bit: false,
         }),
@@ -111,7 +120,7 @@ pub fn read_bar(bus: u8, slot: u8, function: u8, index: u8) -> Option<PCIBar> {
                 index,
                 base: (raw & !0xF) as u64 | ((upper as u64) << 32), // combine the lower and upper half of the address
                 prefetchable,
-                size: 0,
+                size,
                 is_io: false,
                 is_64bit: true,
             })

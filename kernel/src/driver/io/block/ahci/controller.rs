@@ -186,7 +186,9 @@ impl AHCIController {
 
         sata_device.start_cmd_engine();
 
-        sata_device.identify();
+        if !sata_device.identify() {
+            return;
+        }
 
         self.sata_devices[self.sata_index] = Some(sata_device);
         self.sata_index += 1;

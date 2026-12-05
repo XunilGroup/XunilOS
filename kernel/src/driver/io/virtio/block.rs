@@ -154,6 +154,9 @@ impl BlockDevice for VirtioBlockDevice {
     fn capacity_sectors(&self) -> u64 {
         self.capacity_sectors
     }
+    fn device_type(&self) -> &str {
+        "virtio-block"
+    }
 }
 
 pub fn setup_block_device(device: VirtioMmio) -> VirtioBlockDevice {

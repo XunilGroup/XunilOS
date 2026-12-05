@@ -41,14 +41,15 @@ pub enum BlockError {
 }
 
 pub trait BlockDevice: Send + Sync {
+    fn device_type(&self) -> &str;
     fn read_sectors(&self, sector: u64, count: u32, buffer: &mut [u8]) -> Result<(), BlockError>;
     fn write_sectors(&self, sector: u64, count: u32, buffer: &[u8]) -> Result<(), BlockError>;
     fn sector_size(&self) -> u32;
     fn capacity_sectors(&self) -> u64;
 }
 
-pub fn initialize_blockdevice(block_device: impl BlockDevice + 'static, block_device_num: usize) {
-    let block_device: Arc<dyn BlockDevice> = Arc::new(block_device);
+pub fn initialize_blockdevice(block_device: Arc<dyn BlockDevice>, block_device_num: usize) {
+    let block_device = Arc::clone(&block_device);
 
     let mut partition_num = 0;
 

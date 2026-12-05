@@ -126,14 +126,14 @@ pub struct SATADevice {
 }
 
 impl SATADevice {
-    pub fn identify(&mut self) {
+    pub fn identify(&mut self) -> bool {
         while self.port.ci() & 1 == 1 {} // wait until CI bit 0 clears
 
         let slot = self.find_cmdslot();
 
         if slot == 255 {
             println!("Could not find slot for SATA command");
-            return;
+            return false;
         }
 
         let mut fis = FisRegH2d::default();
@@ -147,7 +147,7 @@ impl SATADevice {
 
         if buf_phys == 0 {
             println!("Could not allocate DMA buffer for IDENTIFY ATA command");
-            return;
+            return false;
         }
 
         unsafe {
@@ -191,10 +191,10 @@ impl SATADevice {
 
         if failed {
             println!("Task error returned for IDENTIFY ATA command");
-            return;
+            return false;
         } else if !done {
             println!("Device failed to respond to IDENTIFY ATA command in time");
-            return;
+            return false;
         }
 
         let words = unsafe { core::slice::from_raw_parts(buf_virt as *const u16, 256) };
@@ -219,6 +219,8 @@ impl SATADevice {
             "SATA port IDENTIFY successful sector_size={} capacity={}",
             self.sector_size, self.capacity_sectors
         );
+
+        return true;
     }
 
     pub fn find_cmdslot(&self) -> u8 {
@@ -554,5 +556,8 @@ impl BlockDevice for SATADevice {
     }
     fn capacity_sectors(&self) -> u64 {
         self.capacity_sectors
+    }
+    fn device_type(&self) -> &str {
+        "SATA"
     }
 }

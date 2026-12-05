@@ -42,7 +42,9 @@ pub fn discover_ahci(pci_devices: Vec<PCIDevice>, mapper: &mut PageTable) -> Vec
                         sata_devices: [const { None }; 32],
                     };
 
-                    ahci_controller.initialize(mapper);
+                    if !ahci_controller.initialize(mapper) {
+                        continue;
+                    };
 
                     let (cap, ghc, interrupt_status, ports_implemented, version) =
                         ahci_controller.get_info();

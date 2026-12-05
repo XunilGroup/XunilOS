@@ -1,5 +1,7 @@
 use core::sync::atomic::AtomicU64;
 
+use alloc::sync::Arc;
+
 use crate::{
     arch::arch::serial_print,
     driver::io::{
@@ -142,7 +144,7 @@ pub fn scan_virtio_devices() {
 
                 serial_print("Successfully set up queue for device and notified it.\n");
 
-                initialize_blockdevice(block_device, block_device_num);
+                initialize_blockdevice(Arc::new(block_device), block_device_num);
 
                 block_device_num += 1;
             }
