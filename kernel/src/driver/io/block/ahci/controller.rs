@@ -46,9 +46,13 @@ pub struct AHCIController {
 }
 
 impl AHCIController {
-    pub fn initialize(&mut self, mapper: &mut PageTable) {
+    pub fn initialize(&mut self, mapper: &mut PageTable) -> bool {
         if self.abar.is_io {
-            return;
+            println!(
+                "Failed to initialize AHCI Controller: ABAR is I/O\nPCI Device: {:?}",
+                self.pci_device
+            );
+            return false;
         }
 
         enable_memory_and_bus_master(
@@ -75,30 +79,30 @@ impl AHCIController {
 
         if !ahci_enabled {
             println!(
-                "Failed to initialize AHCI Controller for PCI Device: {:?}",
+                "Failed to initialize AHCI Controller: AHCI did not get enabled after 5 tries\nPCI Device: {:?}",
                 self.pci_device
             );
-            return;
+            return false;
         }
 
         self.regs.set_ghc(self.regs.ghc() | 1); // HBA Reset
 
         if !wait_until(|| self.regs.ghc() & 1 == 0, 100_000) {
             println!(
-                "Failed to initialize AHCI Controller for PCI Device: {:?}",
+                "Failed to initialize AHCI Controller: Controller did not reset in time\nPCI Device: {:?}",
                 self.pci_device
             );
-            return;
+            return false;
         }
 
         self.regs.set_ghc(self.regs.ghc() | (1 << 31)); // set AHCI enable again (some controllers reset its value)
 
         if !wait_until(|| (self.regs.ghc() >> 31) & 1 != 0, 100_000) {
             println!(
-                "Failed to initialize AHCI Controller for PCI Device: {:?}",
+                "Failed to initialize AHCI Controller: AHCI did not get re-enabled after reset\nPCI Device: {:?}",
                 self.pci_device
             );
-            return;
+            return false;
         }
 
         self.enabled = true;
@@ -128,6 +132,8 @@ impl AHCIController {
 
             pi >>= 1
         }
+
+        return true;
     }
 
     pub fn initialize_sata_port(&mut self, port: &AHCIPortRegs) {
