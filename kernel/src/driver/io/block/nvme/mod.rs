@@ -465,9 +465,16 @@ pub fn discover_nvme(pci_devices: Vec<PCIDevice>, mapper: &mut PageTable) -> Vec
         if device.class == 0x01 && device.subclass == 0x08 {
             println!("NVMe Drive found!");
             if let Some(bar0) = device.bars[0] {
+                #[cfg(target_arch = "x86_64")]
+                let mmio_virt_base = MMIO_VIRT_BASE;
+
+                // TODO: make this work on aarch64
+                #[cfg(target_arch = "aarch64")]
+                let mmio_virt_base = 0;
+
                 let mut nvme_device = NVMeDevice {
                     regs: NVMeRegs {
-                        base: MMIO_VIRT_BASE + bar0.base,
+                        base: mmio_virt_base + bar0.base,
                     },
                     bar0: bar0,
                     pci_device: device,
