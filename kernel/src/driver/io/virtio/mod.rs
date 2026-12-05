@@ -58,6 +58,7 @@ pub fn get_device(slot: u64) -> Option<VirtioMmio> {
 }
 
 pub fn scan_virtio_devices() {
+    let mut block_device_num = 0;
     for i in 0..VIRTIO_MMIO_COUNT {
         let base = VIRTIO_MMIO_BASE + i * VIRTIO_MMIO_STRIDE;
         let mut device = VirtioMmio::new(base);
@@ -141,7 +142,9 @@ pub fn scan_virtio_devices() {
 
                 serial_print("Successfully set up queue for device and notified it.\n");
 
-                initialize_blockdevice(block_device);
+                initialize_blockdevice(block_device, block_device_num);
+
+                block_device_num += 1;
             }
             _ => {}
         }

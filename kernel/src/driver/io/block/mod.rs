@@ -1,6 +1,11 @@
 use core::str::from_utf8;
 
-use alloc::{string::String, sync::Arc, vec::Vec};
+use alloc::{
+    format,
+    string::{String, ToString},
+    sync::Arc,
+    vec::Vec,
+};
 
 use crate::{
     driver::io::{
@@ -42,8 +47,11 @@ pub trait BlockDevice: Send + Sync {
     fn capacity_sectors(&self) -> u64;
 }
 
-pub fn initialize_blockdevice(block_device: impl BlockDevice + 'static) {
+pub fn initialize_blockdevice(block_device: impl BlockDevice + 'static, block_device_num: usize) {
     let block_device: Arc<dyn BlockDevice> = Arc::new(block_device);
+
+    let mut partition_num = 0;
+
     if let Some(partition_table) = find_gpt(block_device.as_ref()) {
         println!(
             "GPT Partition Table: rev={}, guid={} partition_count={}",
@@ -81,10 +89,25 @@ pub fn initialize_blockdevice(block_device: impl BlockDevice + 'static) {
                 }
                 #[allow(static_mut_refs)]
                 unsafe {
-                    VFS_INSTANCE
-                        .as_mut()
-                        .unwrap()
-                        .add_filesystem(Arc::new(filesystem));
+                    let vfs = VFS_INSTANCE.as_mut().unwrap();
+                    vfs.mount(
+                        Arc::new(filesystem),
+                        if partition.name == "root" {
+                            "/".to_string()
+                        } else {
+                            if vfs
+                                .filesystems
+                                .get(&format!("/mnt/{}", partition.name))
+                                .is_some()
+                            {
+                                format!("/mnt/{}p{}", block_device_num, partition_num)
+                            } else {
+                                format!("/mnt/{}", partition.name)
+                            }
+                        },
+                    );
+
+                    partition_num += 1;
                 }
             }
         }

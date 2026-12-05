@@ -3,20 +3,40 @@ use crate::{
     println,
 };
 use alloc::{
+    collections::BTreeMap,
     string::{String, ToString},
     sync::Arc,
     vec::Vec,
 };
 
+pub fn get_recursive_structure(path: &str) -> Vec<&str> {
+    let mut recursive_structure = Vec::new();
+    let mut orig = path;
+    loop {
+        if orig == "" {
+            recursive_structure.push("/");
+            break;
+        }
+
+        recursive_structure.push(orig);
+        let Some(deepest_path) = orig.rfind("/") else {
+            break;
+        };
+        orig = &orig[0..deepest_path];
+    }
+
+    return recursive_structure;
+}
+
 pub struct VFS {
     files: Vec<FILE>,
     next_fd: i64,
-    filesystems: Vec<Arc<dyn FileSystem>>,
+    pub filesystems: BTreeMap<String, Arc<dyn FileSystem>>,
 }
 
 impl VFS {
     pub fn new() -> VFS {
-        let mut filesystems = Vec::new();
+        let mut filesystems = BTreeMap::new();
         VFS {
             files: Vec::new(),
             next_fd: 0,
@@ -24,14 +44,14 @@ impl VFS {
         }
     }
 
-    pub fn add_filesystem(&mut self, fs: Arc<dyn FileSystem>) {
-        self.filesystems.push(fs);
+    pub fn mount(&mut self, fs: Arc<dyn FileSystem>, path: String) {
+        self.filesystems.insert(path, fs);
     }
 
     pub fn get_filesystem(&self, path: &str) -> Option<Arc<dyn FileSystem>> {
-        for filesystem in &self.filesystems {
-            if filesystem.exists(path) {
-                return Some(filesystem.clone()); // only arc cloning, this goes faassst
+        for mount_path in get_recursive_structure(path) {
+            if let Some(filesystem) = self.filesystems.get(mount_path) {
+                return Some(filesystem.clone());
             }
         }
 

@@ -141,6 +141,8 @@ pub fn init_x86_64<'a>(
     let controllers = discover_ahci(pci_devices, &mut mapper);
     let mut sata_devices = Vec::<SATADevice>::new();
 
+    let mut block_device_num = 0;
+
     for controller in controllers {
         for sata_device_opt in controller.sata_devices {
             if let Some(sata_device) = sata_device_opt {
@@ -149,7 +151,9 @@ pub fn init_x86_64<'a>(
                     sata_device.sector_size, sata_device.capacity_sectors
                 );
 
-                initialize_blockdevice(sata_device.clone());
+                initialize_blockdevice(sata_device.clone(), block_device_num);
+
+                block_device_num += 1;
 
                 sata_devices.push(sata_device);
             }
