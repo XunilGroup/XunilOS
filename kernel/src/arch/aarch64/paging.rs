@@ -322,4 +322,4 @@ pub fn alloc_dma_frame() -> Option<(u64, *mut u8)> {
     return Some((frame, virt as *mut u8));
 }
 
-pub fn dealloc_dma_frame(phys: u64) {}
+pub fn dealloc_dma_frame(_phys: u64) {}
