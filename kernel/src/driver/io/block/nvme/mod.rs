@@ -8,12 +8,29 @@ use crate::{
     util::wait_until,
 };
 use alloc::vec::Vec;
+use spin::mutex::Mutex;
 
 #[cfg(target_arch = "aarch64")]
-use crate::arch::aarch64::paging::{alloc_dma_frame, map_mmio};
+use crate::arch::aarch64::paging::{alloc_dma_frame, dealloc_dma_frame, map_mmio};
 
 #[cfg(target_arch = "x86_64")]
-use crate::arch::x86_64::paging::{MMIO_VIRT_BASE, alloc_dma_frame, map_mmio};
+use crate::arch::x86_64::paging::{MMIO_VIRT_BASE, alloc_dma_frame, dealloc_dma_frame, map_mmio};
+
+#[derive(Debug, Default)]
+struct QueueCursor {
+    head: u16,
+    tail: u16,
+    phase: bool,
+}
+
+#[derive(Debug)]
+struct Queues {
+    admin_sq: QueueCursor,
+    admin_cq: QueueCursor,
+    io_sq: QueueCursor,
+    io_cq: QueueCursor,
+    next_cid: u16,
+}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -69,14 +86,16 @@ pub struct NVMeQueue {
     virt: u64,
     size: u8,
     pub id: u16,
-    pub head: u16,
-    pub tail: u16,
-    pub phase: bool,
 }
 
 #[derive(Debug, Clone)]
 pub struct NVMeRegs {
     base: u64,
+}
+
+enum QueueSel {
+    Admin,
+    Io,
 }
 
 impl NVMeRegs {
@@ -165,7 +184,7 @@ impl NVMeRegs {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct NVMeDevice {
     pub bar0: PCIBar,
     pub regs: NVMeRegs,
@@ -174,10 +193,11 @@ pub struct NVMeDevice {
     admin_cq: NVMeQueue,
     io_sq: NVMeQueue,
     io_cq: NVMeQueue,
+    queues: Mutex<Queues>,
     sector_size: u32,
     capacity_sectors: u64,
     dstrd: u64,
-    next_cid: u16,
+    mdts: u64,
 }
 
 impl NVMeDevice {
@@ -275,8 +295,8 @@ impl NVMeDevice {
         cc &= 0x0 << 11; // round robin
         cc &= 0x0 << 14; // no shutdown notification
 
-        cc |= 0x6 << 16; // 2^6 = 64 i/o sq entries
-        cc |= 0x4 << 20; // 2^4 = 16 i/o cq entries
+        cc |= 0x6 << 16; // 2^6 = 64 bytes
+        cc |= 0x4 << 20; // 2^4 = 16 bytes
         cc |= 0x1; // enable
 
         self.regs.set_cc(cc);
@@ -308,35 +328,49 @@ impl NVMeDevice {
         return true;
     }
 
-    fn submit(&mut self, cmd: &NVMeCommand) -> Result<(), BlockError> {
+    fn submit(&self, queue_sel: QueueSel, mut cmd: NVMeCommand) -> Result<(), BlockError> {
+        let mut q = self.queues.lock();
+        cmd.cdw0 = (cmd.cdw0 & !0xFFFF_0000) | ((q.next_cid as u32) << 16);
+        q.next_cid = q.next_cid.wrapping_add(1);
+        let Queues {
+            admin_sq,
+            admin_cq,
+            io_sq,
+            io_cq,
+            ..
+        } = &mut *q;
+        let (sq_cur, cq_cur) = match queue_sel {
+            QueueSel::Admin => (admin_sq, admin_cq),
+            QueueSel::Io => (io_sq, io_cq),
+        };
+
+        let (sq, cq) = match queue_sel {
+            QueueSel::Admin => (&self.admin_sq, &self.admin_cq),
+            QueueSel::Io => (&self.io_sq, &self.io_cq),
+        };
+
         let regs = self.regs.clone();
         let doorbell_stride = 4 << self.dstrd;
-        let slots = self.admin_sq.size as usize + 1;
+        let sq_slots = sq.size as usize + 1;
+        let cq_slots = cq.size as usize + 1;
 
         unsafe {
-            core::ptr::write_volatile(
-                (self.admin_sq.virt as *mut NVMeCommand).add(self.admin_sq.tail as usize),
-                *cmd,
-            );
+            core::ptr::write_volatile((sq.virt as *mut NVMeCommand).add(sq_cur.tail as usize), cmd);
         }
 
         core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
-        self.admin_sq.tail = (self.admin_sq.tail + 1) % slots as u16;
-        regs.set_sq_tdbl(
-            self.admin_sq.id as u64,
-            doorbell_stride,
-            self.admin_sq.tail as u32,
-        );
+        sq_cur.tail = (sq_cur.tail + 1) % sq_slots as u16;
+        regs.set_sq_tdbl(sq.id as u64, doorbell_stride, sq_cur.tail as u32);
 
-        let expected = self.admin_cq.phase;
-        let head = self.admin_cq.head as usize;
-        let cqe = self.admin_cq.virt as *const u32;
+        let expected = cq_cur.phase;
+        let head = cq_cur.head as usize;
+        let cqe = cq.virt as *const u32;
         if !wait_until(
             || unsafe {
                 ((core::ptr::read_volatile(cqe.add(head * 4 + 3)) >> 16) & 1) as u8
                     == expected as u8
             },
-            10_000_000,
+            1000_000_000,
         ) {
             return Err(BlockError::IOTimeout);
         }
@@ -344,10 +378,12 @@ impl NVMeDevice {
 
         let dw3 = unsafe { core::ptr::read_volatile(cqe.add(head * 4 + 3)) };
         let status = (dw3 >> 16) as u16;
-        self.admin_cq.head = (head + 1) as u16 % (slots as u16);
-        if self.admin_cq.head == 0 {
-            self.admin_cq.phase = !expected;
+        cq_cur.head = (head + 1) as u16 % (cq_slots as u16);
+        if cq_cur.head == 0 {
+            cq_cur.phase = !expected;
         }
+
+        regs.set_cq_hdbl(cq.id as u64, doorbell_stride, cq_cur.head as u32);
 
         if status >> 1 != 0 {
             println!("NVMe command failed with status {:#06x}", status);
@@ -367,13 +403,13 @@ impl NVMeDevice {
         self.io_cq.phys = io_cq_phys;
         self.io_cq.virt = io_cq_virt as u64;
 
-        let mut cmd = NVMeCommand::new(0x05, self.next_cid);
-        self.next_cid = self.next_cid.wrapping_add(1);
+        let mut cmd = NVMeCommand::new(0x05, 0);
         cmd.nsid = 0;
         cmd.prp1 = io_cq_phys;
         cmd.cdw10 = IO_QUEUE_ID as u32 | ((self.io_cq.size as u32) << 16);
         cmd.cdw11 = 1; // physically contagious;
-        if self.submit(&cmd).is_err() {
+
+        if self.submit(QueueSel::Admin, cmd).is_err() {
             println!("NVMe device initialization failed: Creating I/O CQ failed");
             return false;
         }
@@ -386,12 +422,12 @@ impl NVMeDevice {
         self.io_sq.phys = io_sq_phys;
         self.io_sq.virt = io_sq_virt as u64;
 
-        let mut cmd = NVMeCommand::new(0x01, self.next_cid);
-        self.next_cid = self.next_cid.wrapping_add(1);
+        let mut cmd = NVMeCommand::new(0x01, 0);
         cmd.prp1 = io_sq_phys;
         cmd.cdw10 = IO_QUEUE_ID as u32 | ((self.io_sq.size as u32) << 16);
         cmd.cdw11 = 1 | ((IO_QUEUE_ID as u32) << 16); // physically contagious;
-        if self.submit(&cmd).is_err() {
+
+        if self.submit(QueueSel::Admin, cmd).is_err() {
             println!("NVMe device initialization failed: Creating I/O SQ failed");
             return false;
         }
@@ -404,27 +440,28 @@ impl NVMeDevice {
             return false;
         };
 
-        let mut cmd = NVMeCommand::new(0x06, self.next_cid);
-        self.next_cid = self.next_cid.wrapping_add(1);
+        let mut cmd = NVMeCommand::new(0x06, 0);
         cmd.nsid = 0;
         cmd.prp1 = buf_phys;
         cmd.cdw10 = 0x01;
-        if self.submit(&cmd).is_ok() {
+
+        if self.submit(QueueSel::Admin, cmd).is_ok() {
             let mn = unsafe { core::slice::from_raw_parts(buf_virt as *const u8, 64) };
             let window = &mn[24..64];
             let len = window.iter().position(|&b| b == 0).unwrap_or(40);
             if let Ok(model) = core::str::from_utf8(&window[..len]) {
                 println!("NVMe model: {}", model.trim());
             }
+            self.mdts = 1 << (12 + unsafe { *(buf_virt as *const u8).add(77) });
         }
 
-        let mut cmd = NVMeCommand::new(0x06, self.next_cid);
-        self.next_cid = self.next_cid.wrapping_add(1);
+        let mut cmd = NVMeCommand::new(0x06, 0);
         cmd.nsid = 1;
         cmd.prp1 = buf_phys;
         cmd.cdw10 = 0x00;
-        if self.submit(&cmd).is_err() {
-            println!("NVMe Namespace IDENTIFY failed");
+
+        if let Some(error) = self.submit(QueueSel::Admin, cmd).err() {
+            println!("NVMe Namespace IDENTIFY failed: {:?}", error);
             return false;
         }
 
@@ -441,11 +478,143 @@ impl NVMeDevice {
 
 impl BlockDevice for NVMeDevice {
     fn read_sectors(&self, sector: u64, count: u32, buffer: &mut [u8]) -> Result<(), BlockError> {
-        Err(BlockError::SystemError)
+        let ss = self.sector_size as u64;
+        if count == 0 {
+            return Ok(());
+        }
+
+        let total_bytes = count as u64 * ss;
+        if buffer.len() < total_bytes as usize {
+            return Err(BlockError::SystemError);
+        }
+
+        let mut chunk_sectors = 4096 / ss;
+        if self.mdts != 0 && self.mdts < chunk_sectors * ss {
+            chunk_sectors = (self.mdts / ss).max(1);
+        }
+
+        let total = count as u64;
+        let frame_count = total.div_ceil(chunk_sectors);
+
+        let mut frames = Vec::with_capacity(frame_count as usize);
+        for _ in 0..frame_count {
+            match alloc_dma_frame() {
+                Some(frame) => frames.push(frame),
+                None => {
+                    for (phys, _) in &frames {
+                        dealloc_dma_frame(*phys);
+                    }
+                    return Err(BlockError::SystemError);
+                }
+            }
+        }
+
+        let mut result = Ok(());
+        for (n, (phys, _)) in frames.iter().enumerate() {
+            let start = sector + n as u64 * chunk_sectors;
+            let remaining = total - n as u64 * chunk_sectors;
+            let mut cmd = NVMeCommand::new(0x02, 0);
+            cmd.nsid = 1;
+            cmd.cdw10 = start as u32;
+            cmd.cdw11 = (start >> 32) as u32;
+            cmd.cdw12 = chunk_sectors.min(remaining) as u32 - 1;
+            cmd.prp1 = *phys;
+            if let Err(error) = self.submit(QueueSel::Io, cmd) {
+                result = Err(error);
+                break;
+            }
+        }
+
+        if result.is_ok() {
+            let mut copied = 0u64;
+            for (_, virt) in &frames {
+                let n = core::cmp::min(4096, total_bytes - copied);
+                unsafe {
+                    core::ptr::copy_nonoverlapping(
+                        *virt,
+                        buffer.as_mut_ptr().add(copied as usize),
+                        n as usize,
+                    );
+                }
+                copied += n;
+            }
+        }
+
+        for (phys, _) in &frames {
+            dealloc_dma_frame(*phys); // do not the memory leak
+        }
+
+        result
     }
+
     fn write_sectors(&self, sector: u64, count: u32, buffer: &[u8]) -> Result<(), BlockError> {
-        Err(BlockError::SystemError)
+        let ss = self.sector_size as u64;
+        if count == 0 {
+            return Ok(());
+        }
+
+        let total_bytes = count as u64 * ss;
+        if buffer.len() < total_bytes as usize {
+            return Err(BlockError::SystemError);
+        }
+
+        let mut chunk_sectors = 4096 / ss;
+        if self.mdts != 0 && self.mdts < chunk_sectors * ss {
+            chunk_sectors = (self.mdts / ss).max(1);
+        }
+
+        let total = count as u64;
+        let frame_count = total.div_ceil(chunk_sectors);
+
+        let mut frames = Vec::with_capacity(frame_count as usize);
+        for _ in 0..frame_count {
+            match alloc_dma_frame() {
+                Some(frame) => frames.push(frame),
+                None => {
+                    for (phys, _) in &frames {
+                        dealloc_dma_frame(*phys);
+                    }
+                    return Err(BlockError::SystemError);
+                }
+            }
+        }
+
+        let mut copied = 0u64;
+        for (_, virt) in &frames {
+            let n = core::cmp::min(4096, total_bytes - copied);
+            unsafe {
+                core::ptr::copy_nonoverlapping(
+                    buffer.as_ptr().add(copied as usize),
+                    *virt,
+                    n as usize,
+                );
+            }
+            copied += n;
+        }
+
+        let mut result = Ok(());
+        for (n, (phys, _)) in frames.iter().enumerate() {
+            let start = sector + n as u64 * chunk_sectors;
+            let remaining = total - n as u64 * chunk_sectors;
+            let mut cmd = NVMeCommand::new(0x01, 0);
+            cmd.nsid = 1;
+            cmd.cdw10 = start as u32;
+            cmd.cdw11 = (start >> 32) as u32;
+            cmd.cdw12 = chunk_sectors.min(remaining) as u32 - 1;
+            cmd.prp1 = *phys;
+            if let Err(error) = self.submit(QueueSel::Io, cmd) {
+                result = Err(error);
+                break;
+            }
+        }
+
+        for (phys, _) in &frames {
+            dealloc_dma_frame(*phys);
+        }
+
+        result
     }
+
     fn sector_size(&self) -> u32 {
         self.sector_size
     }
@@ -483,41 +652,52 @@ pub fn discover_nvme(pci_devices: Vec<PCIDevice>, mapper: &mut PageTable) -> Vec
                     admin_cq: NVMeQueue {
                         phys: 0,
                         virt: 0,
-                        size: 64 - 1,
-                        phase: true,
+                        size: 255,
                         id: 0,
-                        head: 0,
-                        tail: 0,
                     },
                     admin_sq: NVMeQueue {
                         phys: 0,
                         virt: 0,
-                        size: 64 - 1,
-                        phase: true,
+                        size: 63,
                         id: 0,
-                        head: 0,
-                        tail: 0,
                     },
                     io_cq: NVMeQueue {
                         phys: 0,
                         virt: 0,
-                        size: 64 - 1,
-                        phase: true,
+                        size: 255,
                         id: 1,
-                        head: 0,
-                        tail: 0,
                     },
                     io_sq: NVMeQueue {
                         phys: 0,
                         virt: 0,
-                        size: 64 - 1,
-                        phase: true,
+                        size: 63,
                         id: 1,
-                        head: 0,
-                        tail: 0,
                     },
                     dstrd: 0,
-                    next_cid: 0,
+                    queues: Mutex::new(Queues {
+                        admin_sq: QueueCursor {
+                            head: 0,
+                            tail: 0,
+                            phase: true,
+                        },
+                        admin_cq: QueueCursor {
+                            head: 0,
+                            tail: 0,
+                            phase: true,
+                        },
+                        io_sq: QueueCursor {
+                            head: 0,
+                            tail: 0,
+                            phase: true,
+                        },
+                        io_cq: QueueCursor {
+                            head: 0,
+                            tail: 0,
+                            phase: true,
+                        },
+                        next_cid: 0,
+                    }),
+                    mdts: 0,
                 };
 
                 if !nvme_device.initialize(mapper) {

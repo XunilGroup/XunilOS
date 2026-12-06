@@ -19,10 +19,10 @@ qemu-system-aarch64 -M virt,gic-version=2,secure=off -cpu cortex-a72 -device ram
 
 ## Kernel
 - x86_64 IDT, GDT, interrupts, kernel heap, PS2 mouse/keyboard, paging, syscalls and usermode.
-- aarch64 kernel heap, paging, interrupts, Virtio mouse/keyboard, syscalls, usermode
+- aarch64 kernel heap, paging, interrupts, Virtio mouse/keyboard/block, syscalls, usermode
+- VFS, basic AHCI/PCI/GPT/NVMe/ext2 support
 - Scheduler which does round-robin switching as well as sleeping and waking processes
 - ELF64 ET_EXEC and ET_DYN loading, verifying and running support
-- A readonly VFS which currently includes the ELF files which can be ran
 - IPC with granular permissions (read, write, manage)
 - basic (and insecure) SHM support
 - Limine bootloader

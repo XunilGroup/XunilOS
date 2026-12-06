@@ -152,7 +152,7 @@ pub fn init_x86_64<'a>(
     block_devices.extend(
         nvme_drives
             .into_iter()
-            .map(|d| Arc::new(d.clone()) as Arc<dyn BlockDevice>),
+            .map(|d| Arc::new(d) as Arc<dyn BlockDevice>),
     );
 
     for (block_device_num, block_device) in block_devices.iter().enumerate() {

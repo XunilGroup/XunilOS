@@ -24,8 +24,8 @@ run-x86_64: edk2-ovmf $(IMAGE_NAME).iso
 		-drive if=pflash,unit=0,format=raw,file=edk2-ovmf/ovmf-code-$(KARCH).fd,readonly=on \
 		-cdrom $(IMAGE_NAME).iso \
 		-accel kvm \
-        -drive if=none,id=sata0,format=raw,file=disk.img \
-        -device ide-hd,drive=sata0,bus=ide.0 \
+        -drive if=none,id=nvme0,format=raw,file=disk.img \
+        -device nvme,drive=nvme0,serial=XUNILNVME0001 \
 		$(QEMUFLAGS)
 
 .PHONY: debug-x86_64
@@ -36,8 +36,8 @@ debug-x86_64: edk2-ovmf $(IMAGE_NAME).iso
 		-drive if=pflash,unit=0,format=raw,file=edk2-ovmf/ovmf-code-$(KARCH).fd,readonly=on \
 		-cdrom $(IMAGE_NAME).iso \
 		-accel kvm \
-        -drive if=none,id=sata0,format=raw,file=disk.img \
-        -device ide-hd,drive=sata0,bus=ide.0 \
+        -drive if=none,id=nvme0,format=raw,file=disk.img \
+        -device nvme,drive=nvme0,serial=XUNILNVME0001 \
 		-d in_asm,int,mmu -D /tmp/qemu_trace.log 2>/dev/null \
 		$(QEMUFLAGS)
 
