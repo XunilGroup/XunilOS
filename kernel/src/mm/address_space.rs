@@ -27,7 +27,6 @@ pub struct AddressSpace {
 
 #[cfg(target_arch = "aarch64")]
 pub struct AddressSpace {
-    ttbr0_phys: u64,
     pub mapper: PageTable,
 }
 
@@ -79,11 +78,7 @@ impl AddressSpace {
 impl AddressSpace {
     pub fn new() -> Option<AddressSpace> {
         let page_table = AArchPageTable::new();
-        let ttbr0_phys = page_table.root_phys;
-        Some(AddressSpace {
-            ttbr0_phys,
-            mapper: page_table,
-        })
+        Some(AddressSpace { mapper: page_table })
     }
     pub fn use_address_space(&mut self) {
         unsafe {

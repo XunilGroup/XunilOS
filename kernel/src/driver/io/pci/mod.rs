@@ -2,7 +2,9 @@ use alloc::vec::Vec;
 #[cfg(target_arch = "x86_64")]
 use x86_64::instructions::port::Port;
 
+#[cfg(target_arch = "x86_64")]
 const PCI_CONFIG_ADDR: u16 = 0xCF8;
+#[cfg(target_arch = "x86_64")]
 const PCI_DATA_ADDR: u16 = 0xCFC;
 
 #[derive(Debug, Clone, Copy)]
@@ -64,12 +66,12 @@ pub fn write_pci_config(bus: u8, slot: u8, function: u8, offset: u8, data: u32) 
 }
 
 #[cfg(target_arch = "aarch64")]
-pub fn read_pci_config(bus: u8, slot: u8, function: u8, offset: u8) -> u32 {
+pub fn read_pci_config(_bus: u8, _slot: u8, _function: u8, _offset: u8) -> u32 {
     0
 }
 
 #[cfg(target_arch = "aarch64")]
-pub fn write_pci_config(bus: u8, slot: u8, function: u8, offset: u8, data: u32) {}
+pub fn write_pci_config(_bus: u8, _slot: u8, _function: u8, _offset: u8, _data: u32) {}
 
 fn get_bar_size(bus: u8, slot: u8, function: u8, index: u8) -> u32 {
     let orig = read_pci_config(bus, slot, function, 0x10 + 4 * index);

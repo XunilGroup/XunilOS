@@ -276,6 +276,7 @@ impl Locked<Scheduler> {
             self.wake_processes(&mut guard);
             self.mark_old_process_ready(&mut guard);
             let mut new_process = guard.processes.get_mut(&pid).expect("Cant get new process");
+            #[allow(unused_variables)]
             let (ctx_opt, entry, stack_top, kernel_stack_top) = self.use_process(&mut new_process);
 
             set_current_pid(Some(pid));
