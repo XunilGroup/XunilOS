@@ -15,6 +15,7 @@ use crate::{
             },
             fs::vfs::init_vfs,
             pci::discover_devices,
+            usb::discover_xhci,
         },
         ipc::init_ipc,
     },
@@ -138,7 +139,8 @@ pub fn init_x86_64<'a>(
 
     let pci_devices = discover_devices();
     let controllers = discover_ahci(pci_devices.clone(), &mut mapper);
-    let nvme_drives = discover_nvme(pci_devices, &mut mapper);
+    let nvme_drives = discover_nvme(pci_devices.clone(), &mut mapper);
+    let _xhci_controllers = discover_xhci(pci_devices.clone(), &mut mapper);
 
     let mut block_devices = Vec::<Arc<dyn BlockDevice>>::new();
     block_devices.extend(
