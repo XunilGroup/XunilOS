@@ -21,6 +21,10 @@ impl XHCIPortRegs {
     pub fn portsc(&self) -> u32 {
         self.read32(0x00)
     }
+
+    pub fn set_portsc(&self, data: u32) {
+        self.write32(0x00, data)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -115,7 +119,13 @@ impl XHCIRegs {
 
     // doorbell array
     pub fn ring_doorbell(&self, index: u16, ep_index: u32) {
+        core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
         self.write32((self.dboff + index * 4) as u64, ep_index + 1);
+    }
+
+    pub fn ring_command_doorbell(&self) {
+        core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+        self.write32(self.dboff as u64, 0);
     }
 
     // runtime registers
@@ -153,9 +163,9 @@ impl XHCIRegs {
         self.write64(self.rtsoff as u64 + 0x38, data)
     }
 
-    pub fn port(&self, index: u64) -> XHCIPortRegs {
+    pub fn port(&self, index: u8) -> XHCIPortRegs {
         return XHCIPortRegs {
-            base: self.base + self.caplength as u64 + 0x400 + index * 0x10,
+            base: self.base + self.caplength as u64 + 0x400 + index as u64 * 0x10,
         };
     }
 }

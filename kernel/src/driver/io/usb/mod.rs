@@ -44,6 +44,7 @@ pub fn discover_xhci(pci_devices: Vec<PCIDevice>, mapper: &mut PageTable) {
                             virt: 0,
                             phys: 0,
                             cycle_state: false,
+                            trb_count: 0,
                         },
                         event_ring: Ring {
                             enqueue: 0,
@@ -51,6 +52,7 @@ pub fn discover_xhci(pci_devices: Vec<PCIDevice>, mapper: &mut PageTable) {
                             virt: 0,
                             phys: 0,
                             cycle_state: false,
+                            trb_count: 0,
                         },
                         dcba_phys: 0,
                         dcba_virt: 0,
