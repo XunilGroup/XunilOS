@@ -1,8 +1,12 @@
-use crate::driver::io::block::{BlockDevice, BlockError};
+use crate::driver::io::{
+    block::{BlockDevice, BlockError},
+    usb::xhci::device::XHCIDevice,
+};
 
 pub mod scsi;
 
 pub struct USBMassStorageDevice {
+    _device: XHCIDevice,
     sector_size: u32,
     capacity_sectors: u64,
 }

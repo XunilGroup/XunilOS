@@ -1,4 +1,5 @@
-use alloc::vec::Vec;
+use alloc::{sync::Arc, vec::Vec};
+use spin::mutex::Mutex;
 
 #[cfg(target_arch = "x86_64")]
 use crate::arch::x86_64::paging::MMIO_VIRT_BASE;
@@ -46,16 +47,17 @@ pub fn discover_xhci(pci_devices: Vec<PCIDevice>, mapper: &mut PageTable) {
                             cycle_state: false,
                             trb_count: 0,
                         },
-                        event_ring: Ring {
+                        event_ring: Arc::new(Mutex::new(Ring {
                             enqueue: 0,
                             dequeue: 0,
                             virt: 0,
                             phys: 0,
                             cycle_state: false,
                             trb_count: 0,
-                        },
+                        })),
                         dcba_phys: 0,
                         dcba_virt: 0,
+                        devices: Vec::new(),
                     };
 
                     if !xhci_controller.initialize(mapper) {
@@ -63,11 +65,6 @@ pub fn discover_xhci(pci_devices: Vec<PCIDevice>, mapper: &mut PageTable) {
                     };
 
                     xhci_controllers.push(xhci_controller);
-
-                    println!(
-                        "XHCI controller found and reset at bus {} slot {}",
-                        device.bus, device.slot,
-                    );
                 }
             }
         }

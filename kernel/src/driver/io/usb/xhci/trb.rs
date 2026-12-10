@@ -4,6 +4,9 @@ pub const TRB_TYPE_SETUP: u32 = 2 << 10;
 pub const TRB_TYPE_DATA: u32 = 3 << 10;
 pub const TRB_TYPE_STATUS: u32 = 4 << 10;
 pub const TRB_TYPE_LINK: u32 = 6 << 10;
+pub const TRB_TYPE_ENABLE_SLOT: u32 = 9 << 10;
+pub const TRB_TYPE_ADDRESS_DEVICE: u32 = 11 << 10;
+pub const TRB_TYPE_CONFIGURE_ENDPOINT: u32 = 12 << 10;
 
 // generic flags
 pub const TRB_CYCLE: u32 = 1 << 0;
@@ -18,21 +21,6 @@ pub const TRB_DATA_IN: u32 = 3 << 16;
 
 // status/data TRB
 pub const TRB_DIRECTION_IN: u32 = 1 << 16;
-
-// completion codes
-#[repr(u8)]
-pub enum CompletionCode {
-    Success = 1,
-    DataBufferError = 2,
-    BabbleDetected = 3,
-    USBTransactionError = 4,
-    TRBError = 5,
-    StallError = 6,
-    ResourceError = 7,
-    ShortPacket = 13,
-    CommandRingStopped = 24,
-    CommandAborted = 25,
-}
 
 #[repr(C)]
 pub struct TRB {
@@ -57,13 +45,9 @@ pub fn setup_trb(
     value: u16,
     index: u16,
     length: u16,
-    cycle: bool,
     data_dir: Option<bool>,
 ) -> TRB {
     let mut dw3 = TRB_TYPE_SETUP | TRB_IDT;
-    if cycle {
-        dw3 |= TRB_CYCLE;
-    }
     if let Some(is_in) = data_dir {
         dw3 |= if is_in { TRB_DATA_IN } else { TRB_DATA_OUT };
     }
@@ -76,12 +60,16 @@ pub fn setup_trb(
     }
 }
 
-pub fn data_trb(buf_phys: u64, length: u32, flags: u32) -> TRB {
+pub fn data_trb(buf_phys: u64, length: u32, flags: u32, data_dir: Option<bool>) -> TRB {
+    let mut dw3 = TRB_TYPE_DATA | flags;
+    if let Some(true) = data_dir {
+        dw3 |= TRB_DIRECTION_IN;
+    }
     TRB {
         dw0: buf_phys as u32,
         dw1: (buf_phys >> 32) as u32,
         dw2: length,
-        dw3: TRB_TYPE_DATA | flags,
+        dw3,
     }
 }
 
@@ -106,5 +94,44 @@ pub fn link_trb(segment_ptr: u64, interrupter_target: u16, toggle_cycle: bool, f
         dw1: (segment_ptr >> 32) as u32,
         dw2,
         dw3: TRB_TYPE_LINK | flags,
+    }
+}
+
+pub fn enable_slot_command_trb() -> TRB {
+    TRB {
+        dw0: 0,
+        dw1: 0,
+        dw2: 0,
+        dw3: TRB_TYPE_ENABLE_SLOT | TRB_IOC,
+    }
+}
+
+pub fn address_device_command_trb(input_ctx: u64, bsr: bool, slot: u8) -> TRB {
+    let mut dw3 = TRB_TYPE_ADDRESS_DEVICE | TRB_IOC | ((slot as u32) << 24);
+
+    if bsr {
+        dw3 |= 1 << 9
+    }
+
+    TRB {
+        dw0: input_ctx as u32,
+        dw1: (input_ctx >> 32) as u32,
+        dw2: 0,
+        dw3,
+    }
+}
+
+pub fn configure_endpoint_command_trb(input_ctx: u64, dc: bool, slot: u8) -> TRB {
+    let mut dw3 = TRB_TYPE_CONFIGURE_ENDPOINT | ((slot as u32) << 24);
+
+    if dc {
+        dw3 |= 1 << 9
+    }
+
+    TRB {
+        dw0: input_ctx as u32,
+        dw1: (input_ctx >> 32) as u32,
+        dw2: 0,
+        dw3,
     }
 }

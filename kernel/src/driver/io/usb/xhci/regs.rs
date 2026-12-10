@@ -50,6 +50,7 @@ impl XHCIRegs {
         unsafe {
             core::ptr::write_volatile((self.base + (offset + 4)) as *mut u32, (data >> 32) as u32)
         }
+        unsafe { core::ptr::read_volatile((self.base + offset) as *const u64) };
     }
 
     // capability regs
@@ -72,7 +73,7 @@ impl XHCIRegs {
     }
 
     pub fn set_rtsoff(&mut self) {
-        self.rtsoff = (self.read32(0x18) >> 16) & 0xFFF;
+        self.rtsoff = self.read32(0x18) & 0xFFFF_FFE0;
     }
 
     // operational regs
@@ -120,7 +121,7 @@ impl XHCIRegs {
     // doorbell array
     pub fn ring_doorbell(&self, index: u16, ep_index: u32) {
         core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
-        self.write32((self.dboff + index * 4) as u64, ep_index + 1);
+        self.write32((self.dboff + index * 4) as u64, ep_index);
     }
 
     pub fn ring_command_doorbell(&self) {

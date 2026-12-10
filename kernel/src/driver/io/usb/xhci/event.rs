@@ -20,6 +20,22 @@ pub enum XHCIEvent {
     Unknown(u32),
 }
 
+// completion codes
+#[repr(u8)]
+#[derive(Debug)]
+pub enum CompletionCode {
+    Success = 1,
+    DataBufferError = 2,
+    BabbleDetected = 3,
+    USBTransactionError = 4,
+    TRBError = 5,
+    StallError = 6,
+    ResourceError = 7,
+    ShortPacket = 13,
+    CommandRingStopped = 24,
+    CommandAborted = 25,
+}
+
 pub fn parse_event(trb: TRB) -> XHCIEvent {
     let event_type = (trb.dw3 >> 10) & 0x3F;
     let slot_id = ((trb.dw3 >> 24) & 0xFF) as u8;

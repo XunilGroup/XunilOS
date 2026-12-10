@@ -13,9 +13,11 @@ pub struct SlotCtx {
     pub dev_info2: u32, // Max Exit Latency [15:0] | Root Hub Port [23:16]
     pub tt_info: u32,  // set to 0 for root hub devices
     pub dev_state: u32, // Device Address [7:0] | Slot State [31:27]
+    pub reserved: [u32; 4],
 }
 
 #[repr(C)]
+#[derive(Default, Clone, Copy)]
 pub struct EpCtx {
     pub ep_info: u32, // EP State [2:0] | Mult [9:8] | Max PStreams [14:10] | LSA [15] | Interval [23:16]
     pub ep_info2: u32, // Force Event [0] | Error Count [2:1] | EP Type [5:3] | Max Burst [15:8] | Max Packet [31:16]

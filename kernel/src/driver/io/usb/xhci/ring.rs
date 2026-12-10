@@ -45,18 +45,24 @@ impl Ring {
         }
     }
 
-    pub fn enqueue(&mut self, regs: &XHCIRegs, trb: TRB) {
+    pub fn enqueue(&mut self, mut trb: TRB) {
+        if self.cycle_state {
+            trb.dw3 |= TRB_CYCLE;
+        } else {
+            trb.dw3 &= !TRB_CYCLE;
+        }
+
         unsafe {
             core::ptr::write_volatile(
                 (self.virt as usize + self.enqueue as usize * size_of::<TRB>()) as *mut TRB,
                 trb,
             )
         };
-        self.enqueue = (self.enqueue + 1) % self.trb_count;
+
+        self.enqueue = (self.enqueue + 1) % (self.trb_count - 1);
         if self.enqueue == 0 {
             self.cycle_state = !self.cycle_state;
         }
-        regs.ring_command_doorbell();
     }
 
     pub fn dequeue(&mut self, regs: &XHCIRegs) -> Option<XHCIEvent> {
@@ -66,17 +72,15 @@ impl Ring {
             )
         };
 
-        if trb.dw3 & TRB_CYCLE == 1 {
-            self.dequeue = (self.dequeue + 1) % self.trb_count;
+        if (trb.dw3 & TRB_CYCLE != 0) == self.cycle_state {
+            self.dequeue = (self.dequeue + 1) % (self.trb_count - 1);
 
             if self.dequeue == 0 {
                 self.cycle_state = !self.cycle_state;
             }
 
-            regs.set_erdp(
-                (self.phys + (self.dequeue as u64 * size_of::<TRB>() as u64))
-                    | self.cycle_state as u64,
-            );
+            // acknowledge event
+            regs.set_erdp((self.phys + (self.dequeue as u64 * size_of::<TRB>() as u64)) | (1 << 3));
 
             return Some(parse_event(trb));
         } else {
