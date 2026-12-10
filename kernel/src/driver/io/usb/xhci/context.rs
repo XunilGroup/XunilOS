@@ -1,6 +1,7 @@
 // NOTE: AI-generated, not writing down by hand
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct InputControlCtx {
     pub drop_flags: u32,
     pub add_flags: u32,
@@ -8,6 +9,7 @@ pub struct InputControlCtx {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct SlotCtx {
     pub dev_info: u32, // Route String [19:0] | Speed [23:20] | MTT [25] | Hub [26] | Ctx Entries [31:27]
     pub dev_info2: u32, // Max Exit Latency [15:0] | Root Hub Port [23:16]

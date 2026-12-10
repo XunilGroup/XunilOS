@@ -8,14 +8,18 @@ use crate::{
     driver::io::{
         pci::{PCIBar, PCIDevice, enable_memory_and_bus_master},
         usb::xhci::{
-            context::{DeviceCtx, EpCtx, InputControlCtx, SlotCtx, set_slot_device_context},
+            context::{
+                DeviceCtx, EP_STATE_MASK, EP_STATE_RUNNING, EP_TYPE_BULK_IN, EP_TYPE_BULK_OUT,
+                EpCtx, InputControlCtx, SlotCtx, set_slot_device_context,
+            },
             device::XHCIDevice,
             event::{CompletionCode, XHCIEvent},
             regs::{XHCIPortRegs, XHCIRegs},
             ring::Ring,
             trb::{
-                TRB_DIRECTION_IN, TRB_IOC, address_device_command_trb, data_trb,
-                enable_slot_command_trb, setup_trb, status_trb,
+                TRB_DIRECTION_IN, TRB_IOC, address_device_command_trb,
+                configure_endpoint_command_trb, data_trb, enable_slot_command_trb, setup_trb,
+                status_trb,
             },
         },
     },
@@ -477,6 +481,15 @@ impl XHCIController {
 
         println!("Device Addr: {}", device_addr);
 
+        let base = output_ctx_virt as *const u8;
+        unsafe {
+            let ep0 = (base.add(32)) as *const EpCtx;
+            if (*ep0).ep_info & EP_STATE_MASK != EP_STATE_RUNNING {
+                println!("Port {} error: EP0 is not running", index);
+                return;
+            }
+        }
+
         drop(event_ring);
 
         // GET_DESCRIPTOR Device (max packet size and num configurations are unused)
@@ -679,6 +692,86 @@ impl XHCIController {
             ),
             event_ring: Arc::clone(&self.event_ring),
         };
+
+        unsafe {
+            (*(input_ctx_virt as *mut DeviceCtx))
+                .input_control
+                .add_flags = 0b01 | (1 << (bulk_in as u32) + 1) | (1 << (bulk_out as u32) + 1);
+            (*(input_ctx_virt as *mut DeviceCtx)).slot = *(output_ctx_virt as *const SlotCtx);
+
+            (*(input_ctx_virt as *mut DeviceCtx)).eps[bulk_in as usize] = EpCtx {
+                ep_info: 1,
+                ep_info2: EP_TYPE_BULK_IN | ((max_packet_size as u32) << 16) | (3 << 1), // bulk in EP type, Error count = 3
+                deq_ptr: bulk_in_ring_phys | 1,
+                tx_info: max_packet_size as u32,
+                reserved: [0u32; 3],
+            };
+
+            (*(input_ctx_virt as *mut DeviceCtx)).eps[bulk_out as usize] = EpCtx {
+                ep_info: 1,
+                ep_info2: EP_TYPE_BULK_OUT | ((max_packet_size as u32) << 16) | (3 << 1), // bulk in EP type, Error count = 3
+                deq_ptr: bulk_out_ring_phys | 1,
+                tx_info: max_packet_size as u32,
+                reserved: [0u32; 3],
+            };
+        }
+
+        self.command_ring.enqueue(configure_endpoint_command_trb(
+            input_ctx_phys,
+            false,
+            enabled_slot_id,
+        ));
+        self.regs.ring_command_doorbell();
+
+        let mut event_ring = self.event_ring.lock();
+        let mut i = 0;
+        loop {
+            if i >= 10_000_000 {
+                break;
+            }
+
+            #[allow(unused_variables)]
+            if let Some(event) = event_ring.dequeue(&self.regs) {
+                match event {
+                    XHCIEvent::CommandCompletionEvent {
+                        cmd_trb_ptr,
+                        completion_code,
+                        parameter,
+                        slot_id,
+                    } => match unsafe { transmute::<u8, CompletionCode>(completion_code) } {
+                        CompletionCode::Success => {
+                            if slot_id != enabled_slot_id {
+                                continue;
+                            }
+                        }
+                        _ => {
+                            println!(
+                                "Port {} error: Configuring endpoint got completion code: {}",
+                                index, completion_code
+                            );
+                            return;
+                        }
+                    },
+                    _ => continue,
+                }
+                break;
+            }
+
+            i += 1;
+        }
+
+        let base = output_ctx_virt as *const u8;
+        unsafe {
+            let ep_in = (base.add(32 * (bulk_in as usize + 1))) as *const EpCtx;
+            let ep_out = (base.add(32 * (bulk_out as usize + 1))) as *const EpCtx;
+
+            if (*ep_in).ep_info & EP_STATE_MASK != EP_STATE_RUNNING
+                || (*ep_out).ep_info & EP_STATE_MASK != EP_STATE_RUNNING
+            {
+                println!("Port {} error: EP IN or EP OUT is not running", index);
+                return;
+            }
+        }
 
         device.initialize();
 
