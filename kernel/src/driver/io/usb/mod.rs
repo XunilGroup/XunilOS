@@ -9,7 +9,6 @@ use crate::{
         pci::PCIDevice,
         usb::xhci::{XHCIController, ring::Ring},
     },
-    println,
 };
 
 pub mod mass_storage;

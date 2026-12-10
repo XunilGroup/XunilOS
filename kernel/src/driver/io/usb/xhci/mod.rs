@@ -17,7 +17,7 @@ use crate::{
             regs::{XHCIPortRegs, XHCIRegs},
             ring::Ring,
             trb::{
-                TRB_DIRECTION_IN, TRB_IOC, address_device_command_trb,
+                TRB, TRB_DIRECTION_IN, TRB_IOC, address_device_command_trb,
                 configure_endpoint_command_trb, data_trb, enable_slot_command_trb, setup_trb,
                 status_trb,
             },
@@ -314,19 +314,18 @@ impl XHCIController {
         return None;
     }
 
-    pub fn initialize_port(&mut self, index: u8, port: XHCIPortRegs) {
-        // wait for connection
-        if !wait_until(|| port.portsc() & 1 == 1, 1_000_000) {
-            println!("Port {}: Port did not connect in time", index);
-            return;
-        }
-
-        self.command_ring.enqueue(enable_slot_command_trb());
+    pub fn general_command<F: FnOnce(u8)>(
+        &mut self,
+        trb: TRB,
+        index: u8,
+        error_msg: &str,
+        func: F,
+    ) -> bool {
+        self.command_ring.enqueue(trb);
         self.regs.ring_command_doorbell();
 
         let mut event_ring = self.event_ring.lock();
 
-        let mut enabled_slot_id: u8 = 0;
         let mut i = 0;
         loop {
             if i >= 10_000_000 {
@@ -342,24 +341,44 @@ impl XHCIController {
                         parameter,
                         slot_id,
                     } => match unsafe { transmute::<u8, CompletionCode>(completion_code) } {
-                        CompletionCode::Success => enabled_slot_id = slot_id,
+                        CompletionCode::Success => {
+                            func(slot_id);
+                            return true;
+                        }
                         _ => {
                             println!(
-                                "Port {} error: Enabling a slot got completion code: {}",
-                                index, completion_code
+                                "Port {} error: {} got completion code: {}",
+                                index, error_msg, completion_code
                             );
-                            return;
+                            return false;
                         }
                     },
                     _ => continue,
                 }
-                break;
             }
 
             i += 1;
         }
 
-        if enabled_slot_id == 0 {
+        return false;
+    }
+
+    pub fn initialize_port(&mut self, index: u8, port: XHCIPortRegs) {
+        // wait for connection
+        if !wait_until(|| port.portsc() & 1 == 1, 1_000_000) {
+            println!("Port {}: Port did not connect in time", index);
+            return;
+        }
+
+        let mut enabled_slot_id: u8 = 0;
+
+        if !self.general_command(
+            enable_slot_command_trb(),
+            index,
+            "enabling a slot",
+            |slot| enabled_slot_id = slot,
+        ) || enabled_slot_id == 0
+        {
             println!(
                 "Port {} error: Enabling a slot did not get a completion response in time",
                 index
@@ -432,52 +451,19 @@ impl XHCIController {
         }
         set_slot_device_context(self.dcba_virt, enabled_slot_id, output_ctx_phys);
 
-        self.command_ring.enqueue(address_device_command_trb(
-            input_ctx_phys,
-            false,
-            enabled_slot_id,
-        ));
-        self.regs.ring_command_doorbell();
-
         let mut device_addr: u8 = 0;
-        let mut i = 0;
-        loop {
-            if i >= 10_000_000 {
-                break;
-            }
-
-            #[allow(unused_variables)]
-            if let Some(event) = event_ring.dequeue(&self.regs) {
-                match event {
-                    XHCIEvent::CommandCompletionEvent {
-                        cmd_trb_ptr,
-                        completion_code,
-                        parameter,
-                        slot_id,
-                    } => match unsafe { transmute::<u8, CompletionCode>(completion_code) } {
-                        CompletionCode::Success => {
-                            if slot_id != enabled_slot_id {
-                                continue;
-                            }
-
-                            device_addr =
-                                unsafe { (*(output_ctx_virt as *const SlotCtx)).dev_state as u8 };
-                        }
-                        _ => {
-                            println!(
-                                "Port {} error: Requesting device address got completion code: {}",
-                                index, completion_code
-                            );
-                            return;
-                        }
-                    },
-                    _ => continue,
-                }
-                break;
-            }
-
-            i += 1;
-        }
+        if !self.general_command(
+            address_device_command_trb(input_ctx_phys, false, enabled_slot_id),
+            index,
+            "Requesting device address",
+            |_| device_addr = unsafe { (*(output_ctx_virt as *const SlotCtx)).dev_state as u8 },
+        ) {
+            println!(
+                "Port {} error: Requesting device address did not respond in time",
+                index
+            );
+            return;
+        };
 
         println!("Device Addr: {}", device_addr);
 
@@ -489,8 +475,6 @@ impl XHCIController {
                 return;
             }
         }
-
-        drop(event_ring);
 
         // GET_DESCRIPTOR Device (max packet size and num configurations are unused)
         let (_max_packet_size, _num_configurations, vendor_id, product_id) = match self
@@ -716,49 +700,17 @@ impl XHCIController {
             };
         }
 
-        self.command_ring.enqueue(configure_endpoint_command_trb(
-            input_ctx_phys,
-            false,
-            enabled_slot_id,
-        ));
-        self.regs.ring_command_doorbell();
-
-        let mut event_ring = self.event_ring.lock();
-        let mut i = 0;
-        loop {
-            if i >= 10_000_000 {
-                break;
-            }
-
-            #[allow(unused_variables)]
-            if let Some(event) = event_ring.dequeue(&self.regs) {
-                match event {
-                    XHCIEvent::CommandCompletionEvent {
-                        cmd_trb_ptr,
-                        completion_code,
-                        parameter,
-                        slot_id,
-                    } => match unsafe { transmute::<u8, CompletionCode>(completion_code) } {
-                        CompletionCode::Success => {
-                            if slot_id != enabled_slot_id {
-                                continue;
-                            }
-                        }
-                        _ => {
-                            println!(
-                                "Port {} error: Configuring endpoint got completion code: {}",
-                                index, completion_code
-                            );
-                            return;
-                        }
-                    },
-                    _ => continue,
-                }
-                break;
-            }
-
-            i += 1;
-        }
+        if !self.general_command(
+            configure_endpoint_command_trb(input_ctx_phys, false, enabled_slot_id),
+            index,
+            "Configuring endpoint",
+            |_| {},
+        ) {
+            println!(
+                "Port {} error: Configuring endpoint did not respond in time",
+                index
+            );
+        };
 
         let base = output_ctx_virt as *const u8;
         unsafe {
