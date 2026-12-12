@@ -15,7 +15,7 @@ use crate::{
             device::XHCIDevice,
             event::{CompletionCode, XHCIEvent},
             regs::{XHCIPortRegs, XHCIRegs},
-            ring::Ring,
+            ring::{Ring, wait_for_transfer_event},
             trb::{
                 TRB, TRB_DIRECTION_IN, TRB_IOC, address_device_command_trb,
                 configure_endpoint_command_trb, data_trb, enable_slot_command_trb, setup_trb,
@@ -132,7 +132,7 @@ impl XHCIController {
         self.max_slots = hcsparams1 as u8;
         self.max_ports = (hcsparams1 >> 24) as u8;
 
-        let mut frames: [(u64, *mut u8); 6] = [(0, 0 as *mut u8); 6];
+        let mut frames: [(u64, *mut u8); 4] = [(0, 0 as *mut u8); 4];
         for n in 0..4 {
             if let Some(frame) = alloc_dma_frame() {
                 frames[n] = frame;
@@ -277,41 +277,11 @@ impl XHCIController {
 
         self.regs.ring_doorbell(slot_id, 1);
 
-        let mut i = 0;
-        loop {
-            if i >= 10_000_000 {
-                break;
-            }
-
-            #[allow(unused_variables)]
-            if let Some(event) = event_ring.dequeue(&self.regs) {
-                match event {
-                    XHCIEvent::TransferEvent {
-                        trb_ptr,
-                        completion_code,
-                        residue,
-                        slot_id,
-                        ep_index,
-                    } => match unsafe { transmute::<u8, CompletionCode>(completion_code) } {
-                        CompletionCode::Success => {
-                            return Some(buf_virt_outside);
-                        }
-                        _ => {
-                            println!(
-                                "Command transfer error, completion code: {}",
-                                completion_code
-                            );
-                            return None;
-                        }
-                    },
-                    _ => continue,
-                }
-            }
-
-            i += 1;
+        if wait_for_transfer_event(&mut event_ring, &self.regs, |_| {}) {
+            return Some(buf_virt_outside);
+        } else {
+            return None;
         }
-
-        return None;
     }
 
     pub fn general_command<F: FnOnce(u8)>(
@@ -663,20 +633,6 @@ impl XHCIController {
             return;
         };
 
-        let mut device = XHCIDevice {
-            regs: self.regs.clone(),
-            slot_id: enabled_slot_id,
-            ep_in: bulk_in,
-            ep_out: bulk_out,
-            bulk_in: Ring::new(bulk_in_ring_phys, bulk_in_ring_virt as u64, in_size as u16),
-            bulk_out: Ring::new(
-                bulk_out_ring_phys,
-                bulk_out_ring_virt as u64,
-                out_size as u16,
-            ),
-            event_ring: Arc::clone(&self.event_ring),
-        };
-
         unsafe {
             (*(input_ctx_virt as *mut DeviceCtx))
                 .input_control
@@ -724,6 +680,17 @@ impl XHCIController {
                 return;
             }
         }
+
+        let mut device = XHCIDevice {
+            regs: self.regs.clone(),
+            slot_id: enabled_slot_id,
+            ep_in: bulk_in,
+            ep_out: bulk_out,
+            bulk_in: Ring::new(bulk_in_ring_phys, bulk_in_ring_virt as u64, 256),
+            bulk_out: Ring::new(bulk_out_ring_phys, bulk_out_ring_virt as u64, 256),
+            event_ring: Arc::clone(&self.event_ring),
+            device_type: device::DeviceType::MassStorage,
+        };
 
         device.initialize();
 

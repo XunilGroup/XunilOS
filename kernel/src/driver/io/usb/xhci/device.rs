@@ -3,6 +3,12 @@ use spin::mutex::Mutex;
 
 use crate::driver::io::usb::xhci::{regs::XHCIRegs, ring::Ring};
 
+#[derive(Clone)]
+pub enum DeviceType {
+    MassStorage,
+}
+
+#[derive(Clone)]
 pub struct XHCIDevice {
     pub regs: XHCIRegs,
     pub slot_id: u8,
@@ -11,6 +17,7 @@ pub struct XHCIDevice {
     pub bulk_in: Ring,
     pub bulk_out: Ring,
     pub event_ring: Arc<Mutex<Ring>>,
+    pub device_type: DeviceType,
 }
 
 impl XHCIDevice {

@@ -1,9 +1,15 @@
-use crate::driver::io::usb::xhci::{
-    event::{XHCIEvent, parse_event},
-    regs::XHCIRegs,
-    trb::{TRB, TRB_CYCLE, link_trb},
+use core::mem::transmute;
+
+use crate::{
+    driver::io::usb::xhci::{
+        event::{CompletionCode, XHCIEvent, parse_event},
+        regs::XHCIRegs,
+        trb::{TRB, TRB_CYCLE, link_trb},
+    },
+    println,
 };
 
+#[derive(Clone, Copy)]
 pub struct Ring {
     pub enqueue: u16,
     pub dequeue: u16,
@@ -87,4 +93,43 @@ impl Ring {
             return None;
         }
     }
+}
+
+pub fn wait_for_transfer_event<F: FnOnce(u8)>(ring: &mut Ring, regs: &XHCIRegs, func: F) -> bool {
+    let mut i = 0;
+    loop {
+        if i >= 10_000_000 {
+            break;
+        }
+
+        #[allow(unused_variables)]
+        if let Some(event) = ring.dequeue(regs) {
+            match event {
+                XHCIEvent::TransferEvent {
+                    trb_ptr,
+                    completion_code,
+                    residue,
+                    slot_id,
+                    ep_index,
+                } => match unsafe { transmute::<u8, CompletionCode>(completion_code) } {
+                    CompletionCode::Success => {
+                        func(slot_id);
+                        return true;
+                    }
+                    _ => {
+                        println!(
+                            "Command transfer error, completion code: {}",
+                            completion_code
+                        );
+                        return false;
+                    }
+                },
+                _ => continue,
+            }
+        }
+
+        i += 1;
+    }
+
+    return false;
 }

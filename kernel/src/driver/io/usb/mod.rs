@@ -14,7 +14,7 @@ use crate::{
 pub mod mass_storage;
 pub mod xhci;
 
-pub fn discover_xhci(pci_devices: Vec<PCIDevice>, mapper: &mut PageTable) {
+pub fn discover_xhci(pci_devices: Vec<PCIDevice>, mapper: &mut PageTable) -> Vec<XHCIController> {
     let mut xhci_controllers = Vec::<XHCIController>::with_capacity(64);
     for device in pci_devices {
         if device.class == 0x0C && device.subclass == 0x03 {
@@ -68,5 +68,5 @@ pub fn discover_xhci(pci_devices: Vec<PCIDevice>, mapper: &mut PageTable) {
             }
         }
     }
+    return xhci_controllers;
 }
-pub fn discover_mass_storage() {}

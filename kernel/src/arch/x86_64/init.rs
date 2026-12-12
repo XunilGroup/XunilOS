@@ -15,7 +15,10 @@ use crate::{
             },
             fs::vfs::init_vfs,
             pci::discover_devices,
-            usb::discover_xhci,
+            usb::{
+                discover_xhci, mass_storage::USBMassStorageDevice,
+                xhci::device::DeviceType as XHCIDeviceType,
+            },
         },
         ipc::init_ipc,
     },
@@ -24,6 +27,7 @@ use crate::{
 };
 
 use alloc::{sync::Arc, vec::Vec};
+use spin::mutex::Mutex;
 use x86_64::{
     VirtAddr,
     instructions::{interrupts, interrupts::without_interrupts, port::Port},
@@ -138,23 +142,41 @@ pub fn init_x86_64<'a>(
     init_vfs();
 
     let pci_devices = discover_devices();
-    let controllers = discover_ahci(pci_devices.clone(), &mut mapper);
-    let nvme_drives = discover_nvme(pci_devices.clone(), &mut mapper);
-    let _xhci_controllers = discover_xhci(pci_devices.clone(), &mut mapper);
 
+    let ahci_controllers = discover_ahci(pci_devices.clone(), &mut mapper);
     let mut block_devices = Vec::<Arc<dyn BlockDevice>>::new();
     block_devices.extend(
-        controllers
+        ahci_controllers
             .iter()
             .flat_map(|c| c.sata_devices.iter())
             .flatten()
             .map(|d| Arc::new(d.clone()) as Arc<dyn BlockDevice>),
     );
 
+    let nvme_drives = discover_nvme(pci_devices.clone(), &mut mapper);
     block_devices.extend(
         nvme_drives
             .into_iter()
             .map(|d| Arc::new(d) as Arc<dyn BlockDevice>),
+    );
+
+    let xhci_controllers = discover_xhci(pci_devices.clone(), &mut mapper);
+    block_devices.extend(
+        xhci_controllers
+            .iter()
+            .flat_map(|c| c.devices.iter())
+            .filter(|d| matches!(d.device_type, XHCIDeviceType::MassStorage))
+            .map(|d| {
+                let mut mass_storage_device = USBMassStorageDevice {
+                    device: Mutex::new(d.clone()),
+                    sector_size: 0,
+                    capacity_sectors: 0,
+                };
+
+                mass_storage_device.initialize();
+
+                Arc::new(mass_storage_device) as Arc<dyn BlockDevice>
+            }),
     );
 
     for (block_device_num, block_device) in block_devices.iter().enumerate() {
