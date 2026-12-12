@@ -1,30 +1,22 @@
-#![allow(dead_code, unused_imports)]
-use core::cmp::Reverse;
-use core::sync::atomic::Ordering;
-
+#[cfg(target_arch = "x86_64")]
+use crate::arch::arch::FRAME_ALLOCATOR;
 #[cfg(target_arch = "x86_64")]
 use crate::arch::x86_64::paging::create_and_map_multiple_pages;
 use crate::driver::io::fs::DirEntry;
 use crate::driver::io::fs::vfs::{vfs_list_directory, vfs_write};
-use crate::driver::io::input::{InputEvent, process_input};
-#[cfg(target_arch = "x86_64")]
-use crate::driver::io::ps2::process_scancodes;
+use crate::driver::io::input::InputEvent;
 use crate::mm::usercopy::copy_from_user;
 use alloc::vec;
 use alloc::{string::String, vec::Vec};
+use core::cmp::Reverse;
+use core::sync::atomic::Ordering;
 #[cfg(target_arch = "x86_64")]
 use x86_64::{
     PhysAddr, VirtAddr,
-    instructions::interrupts,
-    structures::paging::{
-        FrameAllocator, Mapper, OffsetPageTable, Page, PageTableFlags, PhysFrame, Size4KiB,
-    },
+    structures::paging::{FrameAllocator, Mapper, Page, PageTableFlags, PhysFrame, Size4KiB},
 };
 
-#[cfg(target_arch = "aarch64")]
-use crate::arch::aarch64::paging::AArchPageTable;
 use crate::{
-    arch::arch::{FRAME_ALLOCATOR, GLOBAL_TICK_COUNT, serial_print},
     config::TIMER_FREQUENCY_HZ,
     driver::{
         elf::loader::run_elf,
@@ -42,7 +34,7 @@ use crate::{
         process::ProcessState,
         scheduler::{SCHEDULER, current_pid},
     },
-    util::{U64Buf, align_down, align_up},
+    util::{align_down, align_up},
 };
 
 use crate::{
@@ -51,64 +43,60 @@ use crate::{
 };
 
 // TODO: Linux-native syscalls
-const LINUX_READ: usize = 0;
-const LINUX_WRITE: usize = 1;
-const LINUX_OPEN: usize = 2;
-const LINUX_CLOSE: usize = 3;
-const LINUX_STAT: usize = 4;
-const LINUX_LSEEK: usize = 8;
-const LINUX_MMAP: usize = 9;
-const LINUX_MUNMAP: usize = 11;
-const LINUX_BRK: usize = 12;
-const LINUX_GETPID: usize = 39;
-const LINUX_FORK: usize = 57;
-const LINUX_EXECVE: usize = 59;
-const LINUX_EXIT: usize = 60;
-const LINUX_WAIT4: usize = 61;
-const LINUX_KILL: usize = 62;
-const LINUX_CHDIR: usize = 80;
-const LINUX_MKDIR: usize = 83;
-const LINUX_UNLINK: usize = 87;
-const LINUX_GETDENTS64: usize = 217;
-const LINUX_CLOCK_GETTIME: usize = 228;
+pub const LINUX_READ: usize = 0;
+pub const LINUX_WRITE: usize = 1;
+pub const LINUX_OPEN: usize = 2;
+pub const LINUX_CLOSE: usize = 3;
+pub const LINUX_STAT: usize = 4;
+pub const LINUX_LSEEK: usize = 8;
+pub const LINUX_MMAP: usize = 9;
+pub const LINUX_MUNMAP: usize = 11;
+pub const LINUX_BRK: usize = 12;
+pub const LINUX_GETPID: usize = 39;
+pub const LINUX_FORK: usize = 57;
+pub const LINUX_EXECVE: usize = 59;
+pub const LINUX_EXIT: usize = 60;
+pub const LINUX_WAIT4: usize = 61;
+pub const LINUX_KILL: usize = 62;
+pub const LINUX_CHDIR: usize = 80;
+pub const LINUX_MKDIR: usize = 83;
+pub const LINUX_UNLINK: usize = 87;
+pub const LINUX_GETDENTS64: usize = 217;
+pub const LINUX_CLOCK_GETTIME: usize = 228;
 
 // XunilOS-native syscalls (560 offset = 120 (x) + 117 (u) + 110 (n) + 105 (i) + 106 (l))
-const XUNIL_READ: usize = 560 + 0;
-const XUNIL_WRITE: usize = 560 + 1;
-const XUNIL_OPEN: usize = 560 + 2;
-const XUNIL_CLOSE: usize = 560 + 3;
-const XUNIL_STAT: usize = 560 + 4;
-const XUNIL_LSEEK: usize = 560 + 8;
-const XUNIL_MMAP: usize = 560 + 9;
-const XUNIL_MUNMAP: usize = 560 + 11;
-const XUNIL_BRK: usize = 560 + 12;
-const XUNIL_GETPID: usize = 560 + 39;
-const XUNIL_FORK: usize = 560 + 57;
-const XUNIL_EXECVE: usize = 560 + 59;
-const XUNIL_EXIT: usize = 560 + 60;
-const XUNIL_WAIT4: usize = 560 + 61;
-const XUNIL_KILL: usize = 560 + 62;
-const XUNIL_CHDIR: usize = 560 + 80;
-const XUNIL_MKDIR: usize = 560 + 83;
-const XUNIL_UNLINK: usize = 560 + 87;
-const XUNIL_GETDENTS64: usize = 560 + 217;
-const XUNIL_CLOCK_GETTIME: usize = 560 + 228;
-const XUNIL_EXIT_GROUP: usize = 560 + 231;
-const XUNIL_INPUT_READ: usize = 560 + 666;
-const XUNIL_SLEEP: usize = 560 + 909090; // zzz haha
-const XUNIL_IPC_CREATE: usize = 560 + 500;
-const XUNIL_IPC_READ: usize = 560 + 501;
-const XUNIL_IPC_WRITE: usize = 560 + 502;
-const XUNIL_IPC_MANAGE: usize = 560 + 503;
-const XUNIL_SHM_OPEN: usize = 560 + 600;
-pub const XUNIL_MAP_FRAMEBUFFER: usize = 560 + 5555;
-pub const XUNIL_FRAMEBUFFER_SWAP: usize = 560 + 6666;
+pub const XUNIL_READ: usize = 560 + 0;
+pub const XUNIL_WRITE: usize = 560 + 1;
+pub const XUNIL_OPEN: usize = 560 + 2;
+pub const XUNIL_CLOSE: usize = 560 + 3;
+pub const XUNIL_STAT: usize = 560 + 4;
+pub const XUNIL_LSEEK: usize = 560 + 8;
+pub const XUNIL_MMAP: usize = 560 + 9;
+pub const XUNIL_MUNMAP: usize = 560 + 11;
+pub const XUNIL_BRK: usize = 560 + 12;
+pub const XUNIL_GETPID: usize = 560 + 39;
+pub const XUNIL_FORK: usize = 560 + 57;
+pub const XUNIL_EXECVE: usize = 560 + 59;
+pub const XUNIL_EXIT: usize = 560 + 60;
+pub const XUNIL_WAIT4: usize = 560 + 61;
+pub const XUNIL_KILL: usize = 560 + 62;
+pub const XUNIL_CHDIR: usize = 560 + 80;
+pub const XUNIL_MKDIR: usize = 560 + 83;
+pub const XUNIL_UNLINK: usize = 560 + 87;
+pub const XUNIL_GETDENTS64: usize = 560 + 217;
+pub const XUNIL_CLOCK_GETTIME: usize = 560 + 228;
+pub const XUNIL_EXIT_GROUP: usize = 560 + 231;
 
-#[cfg(target_arch = "aarch64")]
-type PageTable = AArchPageTable;
-
-#[cfg(target_arch = "x86_64")]
-type PageTable<'a> = OffsetPageTable<'a>;
+// XunilOS custom syscalls
+pub const XUNIL_INPUT_READ: usize = 666;
+pub const XUNIL_SLEEP: usize = 909090; // zzz haha
+pub const XUNIL_IPC_CREATE: usize = 560 + 220; // 220 = I(73) + P(80) + C(67)
+pub const XUNIL_IPC_READ: usize = 560 + 220 + 1; // 220 = I(73) + P(80) + C(67)
+pub const XUNIL_IPC_WRITE: usize = 560 + 220 + 2; // 220 = I(73) + P(80) + C(67)
+pub const XUNIL_IPC_MANAGE: usize = 560 + 220 + 3; // 220 = I(73) + P(80) + C(67)
+pub const XUNIL_SHM_OPEN: usize = 600;
+pub const XUNIL_MAP_FRAMEBUFFER: usize = 5555;
+pub const XUNIL_FRAMEBUFFER_SWAP: usize = 6666;
 
 fn map_framebuffer() -> isize {
     let pid = current_pid().unwrap_or(0);

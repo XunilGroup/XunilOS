@@ -33,8 +33,12 @@ pub unsafe fn initialize_paging_x86_64(
     }
 }
 
-unsafe impl FrameAllocator<Size4KiB> for XunilFrameAllocator {
+unsafe impl<'a> FrameAllocator<Size4KiB> for XunilFrameAllocator<'a> {
     fn allocate_frame(&mut self) -> Option<PhysFrame<Size4KiB>> {
+        if let Some(addr) = self.dealloc_frames_cons.dequeue() {
+            return Some(PhysFrame::containing_address(PhysAddr::new(addr)));
+        }
+
         while self.region_index < self.usable_region_count {
             let region = self.usable_regions[self.region_index];
             let frame_count = region.length / 4096;
@@ -60,9 +64,44 @@ unsafe impl FrameAllocator<Size4KiB> for XunilFrameAllocator {
     }
 }
 
-// TODO: make this work
-impl FrameDeallocator<Size4KiB> for XunilFrameAllocator {
-    unsafe fn deallocate_frame(&mut self, _frame: PhysFrame<Size4KiB>) {}
+impl<'a> FrameDeallocator<Size4KiB> for XunilFrameAllocator<'a> {
+    unsafe fn deallocate_frame(&mut self, frame: PhysFrame<Size4KiB>) {
+        let virt = frame.start_address().as_u64() + HHDM_OFFSET.load(Ordering::Relaxed);
+        unsafe { core::ptr::write_bytes(virt as *mut u8, 0, frame.size() as usize) };
+        let _ = self
+            .dealloc_frames_prod
+            .enqueue(frame.start_address().as_u64());
+    }
+}
+
+impl<'a> XunilFrameAllocator<'a> {
+    unsafe fn allocate_contagious_frames(&mut self, count: u64) -> Option<PhysFrame<Size4KiB>> {
+        while self.region_index < self.usable_region_count {
+            let region = self.usable_regions[self.region_index];
+            let frame_count = region.length / 4096;
+
+            if (self.region_offset as u64) + count <= frame_count {
+                let start = region.base + (self.region_offset as u64 * 4096);
+                let hhdm_offset = HHDM_OFFSET.load(core::sync::atomic::Ordering::Relaxed);
+
+                unsafe {
+                    core::ptr::write_bytes(
+                        (start + hhdm_offset) as *mut u8,
+                        0,
+                        count as usize * 4096,
+                    );
+                }
+
+                self.region_offset += count as usize;
+                return Some(PhysFrame::containing_address(PhysAddr::new(start)));
+            }
+
+            self.region_index += 1;
+            self.region_offset = 0;
+        }
+
+        return None;
+    }
 }
 
 pub fn create_and_map_multiple_pages(
@@ -124,17 +163,33 @@ pub fn map_mmio(base: u64, mapper: &mut OffsetPageTable, size: u64) {
 }
 
 pub fn alloc_dma_frame() -> Option<(u64, *mut u8)> {
-    let mut fa = FRAME_ALLOCATOR_X86_64.lock();
-    let frame = fa.allocate_frame()?;
-    let phys = frame.start_address().as_u64();
-    let virt = phys + HHDM_OFFSET.load(Ordering::Relaxed);
-    Some((phys, virt as *mut u8))
+    safe_lock(|| {
+        let mut fa = FRAME_ALLOCATOR_X86_64.lock();
+        let frame = fa.allocate_frame()?;
+        let phys = frame.start_address().as_u64();
+        let virt = phys + HHDM_OFFSET.load(Ordering::Relaxed);
+        unsafe { core::ptr::write_bytes(virt as *mut u8, 0, frame.size() as usize) };
+        Some((phys, virt as *mut u8))
+    })
 }
 
 pub fn dealloc_dma_frame(phys: u64) {
-    let mut fa = FRAME_ALLOCATOR_X86_64.lock();
+    safe_lock(|| {
+        let mut fa = FRAME_ALLOCATOR_X86_64.lock();
 
-    unsafe { fa.deallocate_frame(PhysFrame::containing_address(PhysAddr::new(phys))) };
+        unsafe { fa.deallocate_frame(PhysFrame::containing_address(PhysAddr::new(phys))) };
+    })
+}
+
+pub fn allocate_contagious_frames(count: u64) -> Option<u64> {
+    safe_lock(|| {
+        let mut fa = FRAME_ALLOCATOR_X86_64.lock();
+
+        unsafe {
+            fa.allocate_contagious_frames(count)
+                .map(|val| val.start_address().as_u64())
+        }
+    })
 }
 
 pub static FRAME_ALLOCATOR_X86_64: Mutex<XunilFrameAllocator> =

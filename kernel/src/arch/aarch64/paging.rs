@@ -262,8 +262,12 @@ impl AArchPageTable {
     }
 }
 
-impl XunilFrameAllocator {
+impl<'a> XunilFrameAllocator<'a> {
     pub fn allocate_frame(&mut self) -> Option<u64> {
+        if let Some(addr) = self.dealloc_frames_cons.dequeue() {
+            return Some(addr);
+        }
+
         let hhdm_offset = HHDM_OFFSET.load(core::sync::atomic::Ordering::Relaxed);
         while self.region_index < self.usable_region_count {
             let region = self.usable_regions[self.region_index];
@@ -285,6 +289,40 @@ impl XunilFrameAllocator {
         }
 
         None
+    }
+
+    pub unsafe fn allocate_contagious_frames(&mut self, count: u64) -> Option<u64> {
+        while self.region_index < self.usable_region_count {
+            let region = self.usable_regions[self.region_index];
+            let frame_count = region.length / 4096;
+
+            if (self.region_offset as u64) + count <= frame_count {
+                let start = region.base + (self.region_offset as u64 * 4096);
+                let hhdm_offset = HHDM_OFFSET.load(core::sync::atomic::Ordering::Relaxed);
+
+                unsafe {
+                    core::ptr::write_bytes(
+                        (start + hhdm_offset) as *mut u8,
+                        0,
+                        count as usize * 4096,
+                    );
+                }
+
+                self.region_offset += count as usize;
+                return Some(start);
+            }
+
+            self.region_index += 1;
+            self.region_offset = 0;
+        }
+
+        return None;
+    }
+
+    pub unsafe fn deallocate_frame(&mut self, frame: u64) {
+        let virt = frame + HHDM_OFFSET.load(Ordering::Relaxed);
+        unsafe { core::ptr::write_bytes(virt as *mut u8, 0, 4096) };
+        let _ = self.dealloc_frames_prod.enqueue(frame);
     }
 }
 
@@ -319,7 +357,19 @@ pub fn alloc_dma_frame() -> Option<(u64, *mut u8)> {
     let frame = alloc_frame()?;
     let virt = frame + HHDM_OFFSET.load(Ordering::Relaxed);
 
+    unsafe { core::ptr::write_bytes(virt as *mut u8, 0, 4096) };
+
     return Some((frame, virt as *mut u8));
 }
 
-pub fn dealloc_dma_frame(_phys: u64) {}
+pub fn dealloc_dma_frame(phys: u64) {
+    let mut frame_allocator = FRAME_ALLOCATOR_AARCH64.lock();
+
+    unsafe { frame_allocator.deallocate_frame(phys) };
+}
+
+pub fn allocate_contagious_frames(count: u64) -> Option<u64> {
+    let mut fa = FRAME_ALLOCATOR_AARCH64.lock();
+
+    unsafe { fa.allocate_contagious_frames(count).map(|val| val) }
+}

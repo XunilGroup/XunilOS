@@ -56,7 +56,7 @@ impl Framebuffer {
 
     #[cfg(target_arch = "x86_64")]
     pub fn setup_x86_64(&mut self, mapper: &mut OffsetPageTable) {
-        use crate::arch::arch::FRAME_ALLOCATOR;
+        use crate::arch::{arch::FRAME_ALLOCATOR, x86_64::paging::allocate_contagious_frames};
         use x86_64::{
             PhysAddr, VirtAddr,
             structures::paging::{
@@ -68,44 +68,46 @@ impl Framebuffer {
         let byte_len = buf_len * core::mem::size_of::<u32>();
         let pixel_frames = (byte_len + 4095) / 4096;
 
-        let mut fa = safe_lock(|| FRAME_ALLOCATOR.lock());
-
-        let struct_frame: PhysFrame<Size4KiB> =
-            fa.allocate_frame().expect("framebuffer struct frame");
-        let struct_phys = struct_frame.start_address().as_u64();
-
-        let first_pixel_frame: PhysFrame<Size4KiB> =
-            fa.allocate_frame().expect("framebuffer pixel frame 0");
-        let buf_phys = first_pixel_frame.start_address().as_u64();
-        for _ in 1..pixel_frames {
-            fa.allocate_frame().expect("framebuffer pixel frame");
-        }
-
         let flags = PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::NO_EXECUTE;
 
-        let struct_page = Page::<Size4KiB>::containing_address(VirtAddr::new(KERNEL_FB_BASE));
-        unsafe {
-            mapper
-                .map_to(struct_page, struct_frame, flags, &mut *fa)
-                .unwrap()
-                .flush();
-        }
+        let struct_phys = safe_lock(|| -> u64 {
+            let mut fa = FRAME_ALLOCATOR.lock();
+            let struct_frame: PhysFrame<Size4KiB> =
+                fa.allocate_frame().expect("framebuffer struct frame");
+            let struct_phys = struct_frame.start_address().as_u64();
 
-        for i in 0..pixel_frames {
-            let frame = PhysFrame::<Size4KiB>::containing_address(PhysAddr::new(
-                buf_phys + i as u64 * 4096,
-            ));
-            let page = Page::<Size4KiB>::containing_address(VirtAddr::new(
-                KERNEL_FB_BASE + 0x1000 + i as u64 * 4096,
-            ));
+            let struct_page = Page::<Size4KiB>::containing_address(VirtAddr::new(KERNEL_FB_BASE));
             unsafe {
-                mapper.map_to(page, frame, flags, &mut *fa).unwrap().flush();
+                mapper
+                    .map_to(struct_page, struct_frame, flags, &mut *fa)
+                    .unwrap()
+                    .flush();
             }
-        }
+
+            struct_phys
+        });
+
+        let buf_phys =
+            allocate_contagious_frames(pixel_frames as u64).expect("framebuffer pixel frame");
+
+        safe_lock(|| {
+            let mut fa = FRAME_ALLOCATOR.lock();
+
+            for i in 0..pixel_frames {
+                let frame = PhysFrame::<Size4KiB>::containing_address(PhysAddr::new(
+                    buf_phys + i as u64 * 4096,
+                ));
+                let page = Page::<Size4KiB>::containing_address(VirtAddr::new(
+                    KERNEL_FB_BASE + 0x1000 + i as u64 * 4096,
+                ));
+                unsafe {
+                    mapper.map_to(page, frame, flags, &mut *fa).unwrap().flush();
+                }
+            }
+        });
 
         let struct_virt = KERNEL_FB_BASE as *mut UserFrameBuffer;
         let buf_virt_kernel = (KERNEL_FB_BASE + 0x1000) as *mut u32;
-        drop(fa);
 
         unsafe { core::ptr::write_bytes(buf_virt_kernel, 0, buf_len) };
 

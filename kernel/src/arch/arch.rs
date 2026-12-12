@@ -3,6 +3,8 @@
 pub use crate::arch::x86_64::paging::FRAME_ALLOCATOR_X86_64 as FRAME_ALLOCATOR;
 #[cfg(target_arch = "x86_64")]
 use crate::arch::x86_64::{init::init_x86_64, usermode::enter_usermode_x86_64};
+use alloc::sync::Arc;
+use heapless::spsc::{Consumer, Producer, Queue};
 #[cfg(target_arch = "aarch64")]
 use limine::request::ExecutableAddressResponse;
 use spin::mutex::Mutex;
@@ -57,23 +59,32 @@ pub struct UsableRegion {
 
 const EMPTY_REGION: UsableRegion = UsableRegion { base: 0, length: 0 };
 
+static mut DEALLOCATED_FRAMES: Queue<u64, 1024> = Queue::new();
+
 // NOTE: dont change name to frameallocator as that is the name of the trait of x86_64
-pub struct XunilFrameAllocator {
+pub struct XunilFrameAllocator<'a> {
     pub hhdm_offset: u64,
     pub usable_regions: [UsableRegion; 1024],
     pub usable_region_count: usize,
     pub region_index: usize,
     pub region_offset: usize,
+    pub dealloc_frames_prod: Producer<'a, u64>,
+    pub dealloc_frames_cons: Consumer<'a, u64>,
 }
 
-impl XunilFrameAllocator {
+impl<'a> XunilFrameAllocator<'a> {
     pub const fn new() -> Self {
+        #[allow(static_mut_refs)]
+        let (prod, cons) = unsafe { DEALLOCATED_FRAMES.split_const() };
+
         Self {
             hhdm_offset: 0,
             usable_regions: [EMPTY_REGION; 1024],
             usable_region_count: 0,
             region_index: 0,
             region_offset: 0,
+            dealloc_frames_cons: cons,
+            dealloc_frames_prod: prod,
         }
     }
 
