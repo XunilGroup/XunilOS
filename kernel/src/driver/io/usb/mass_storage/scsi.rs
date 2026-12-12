@@ -1,5 +1,5 @@
 #[repr(C, packed)]
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, Debug)]
 pub struct CommandBlockWrapper {
     pub signature: u32,
     pub tag: u32,
@@ -11,7 +11,7 @@ pub struct CommandBlockWrapper {
 }
 
 #[repr(C, packed)]
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, Debug)]
 pub struct CommandStatusWrapper {
     pub signature: u32,
     pub tag: u32,

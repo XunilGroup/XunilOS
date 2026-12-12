@@ -17,9 +17,18 @@ pub struct Ring {
     pub virt: u64,
     pub cycle_state: bool,
     pub trb_count: u16,
+    pub has_link: bool,
 }
 impl Ring {
-    pub fn new(phys: u64, virt: u64, trb_count: u16) -> Ring {
+    fn usable_slots(&self) -> u16 {
+        if self.has_link {
+            self.trb_count - 1
+        } else {
+            self.trb_count
+        }
+    }
+
+    pub fn new_event(phys: u64, virt: u64, trb_count: u16) -> Ring {
         unsafe {
             for i in 0..trb_count {
                 core::ptr::write_volatile(
@@ -34,13 +43,6 @@ impl Ring {
             }
         }
 
-        unsafe {
-            core::ptr::write_volatile(
-                (virt as usize + (trb_count as usize - 1) * size_of::<TRB>()) as *mut TRB,
-                link_trb(phys, 0, true, 0),
-            );
-        }
-
         Self {
             enqueue: 0,
             dequeue: 0,
@@ -48,6 +50,35 @@ impl Ring {
             virt,
             cycle_state: true,
             trb_count,
+            has_link: false,
+        }
+    }
+
+    pub fn new(phys: u64, virt: u64, trb_count: u16) -> Ring {
+        let mut ring = Self::new_event(phys, virt, trb_count);
+
+        ring.has_link = true;
+        ring.refresh_link_trb(true);
+        ring
+    }
+
+    pub fn refresh_link_trb(&mut self, cycle: bool) {
+        if !self.has_link {
+            return;
+        }
+
+        let mut link = link_trb(self.phys, 0, true, 0);
+        if cycle {
+            link.dw3 |= TRB_CYCLE;
+        } else {
+            link.dw3 &= !TRB_CYCLE;
+        }
+
+        unsafe {
+            core::ptr::write_volatile(
+                (self.virt as usize + (self.trb_count as usize - 1) * size_of::<TRB>()) as *mut TRB,
+                link,
+            );
         }
     }
 
@@ -65,9 +96,11 @@ impl Ring {
             )
         };
 
-        self.enqueue = (self.enqueue + 1) % (self.trb_count - 1);
+        let prev_cycle = self.cycle_state;
+        self.enqueue = (self.enqueue + 1) % self.usable_slots();
         if self.enqueue == 0 {
             self.cycle_state = !self.cycle_state;
+            self.refresh_link_trb(prev_cycle);
         }
     }
 
@@ -79,7 +112,7 @@ impl Ring {
         };
 
         if (trb.dw3 & TRB_CYCLE != 0) == self.cycle_state {
-            self.dequeue = (self.dequeue + 1) % (self.trb_count - 1);
+            self.dequeue = (self.dequeue + 1) % self.usable_slots();
 
             if self.dequeue == 0 {
                 self.cycle_state = !self.cycle_state;

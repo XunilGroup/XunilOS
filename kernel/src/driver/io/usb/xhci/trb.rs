@@ -10,6 +10,7 @@ pub const TRB_TYPE_CONFIGURE_ENDPOINT: u32 = 12 << 10;
 
 // generic flags
 pub const TRB_CYCLE: u32 = 1 << 0;
+pub const TRB_TOGGLE_CYCLE: u32 = 1 << 1;
 pub const TRB_ISP: u32 = 1 << 2;
 pub const TRB_CHAIN: u32 = 1 << 4;
 pub const TRB_IOC: u32 = 1 << 5;
@@ -83,17 +84,17 @@ pub fn status_trb(flags: u32) -> TRB {
 }
 
 pub fn link_trb(segment_ptr: u64, interrupter_target: u16, toggle_cycle: bool, flags: u32) -> TRB {
-    let mut dw2 = (interrupter_target & (0x1FF << 2)) as u32;
-
+    let dw2 = ((interrupter_target as u32) << 2) & !0b11;
+    let mut dw3 = TRB_TYPE_LINK | flags;
     if toggle_cycle {
-        dw2 |= 0b10
+        dw3 |= TRB_TOGGLE_CYCLE;
     }
 
     TRB {
         dw0: segment_ptr as u32,
         dw1: (segment_ptr >> 32) as u32,
         dw2,
-        dw3: TRB_TYPE_LINK | flags,
+        dw3,
     }
 }
 

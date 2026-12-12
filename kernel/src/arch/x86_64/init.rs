@@ -171,6 +171,7 @@ pub fn init_x86_64<'a>(
                     device: Mutex::new(d.clone()),
                     sector_size: 0,
                     capacity_sectors: 0,
+                    tag: Mutex::new(0),
                 };
 
                 mass_storage_device.initialize();

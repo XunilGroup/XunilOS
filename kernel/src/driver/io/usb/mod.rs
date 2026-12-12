@@ -45,6 +45,7 @@ pub fn discover_xhci(pci_devices: Vec<PCIDevice>, mapper: &mut PageTable) -> Vec
                             phys: 0,
                             cycle_state: false,
                             trb_count: 0,
+                            has_link: true,
                         },
                         event_ring: Arc::new(Mutex::new(Ring {
                             enqueue: 0,
@@ -53,6 +54,7 @@ pub fn discover_xhci(pci_devices: Vec<PCIDevice>, mapper: &mut PageTable) -> Vec
                             phys: 0,
                             cycle_state: false,
                             trb_count: 0,
+                            has_link: false,
                         })),
                         dcba_phys: 0,
                         dcba_virt: 0,
