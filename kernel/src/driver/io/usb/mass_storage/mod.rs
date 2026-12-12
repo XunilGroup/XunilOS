@@ -249,10 +249,10 @@ impl BlockDevice for USBMassStorageDevice {
                 }
                 copied += n;
             }
-        }
 
-        for (phys, _) in &frames {
-            dealloc_dma_frame(*phys); // do not the memory leak
+            for (phys, _) in &frames {
+                dealloc_dma_frame(*phys); // do not the memory leak
+            }
         }
 
         result
